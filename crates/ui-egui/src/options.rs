@@ -239,11 +239,10 @@ fn general(app: &mut WordApp, ui: &mut Ui) {
         ui.label(tl!("Initials:"));
         let mut i = app.session.initials.clone();
         let hint = app.session.user_initials();
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut i).desired_width(80.0).char_limit(wordcraft_engine::cmd::options::MAX_INITIALS_CHARS).hint_text(hint),
-            )
-            .changed()
+        if crate::text_zone(ui.add(
+            egui::TextEdit::singleline(&mut i).desired_width(80.0).char_limit(wordcraft_engine::cmd::options::MAX_INITIALS_CHARS).hint_text(hint),
+        ))
+        .changed()
         {
             set(app, json!({"initials": i}));
         }

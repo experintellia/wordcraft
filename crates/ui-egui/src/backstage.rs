@@ -1253,4 +1253,75 @@ mod tests {
         h.run_steps(4);
         assert!(h.query_by_label("Replace with File…").is_some());
     }
+
+    /// Fork 572baa58f: in a chat, Export carries the Print Markup box (there is no Print page),
+    /// and neither File nor Options offers the community link the sandbox can't open. A desktop
+    /// app's Export page keeps the box on the Print page only.
+    #[test]
+    fn in_a_chat_export_has_print_markup_and_no_community_link() {
+        let mut a = chat_app(Default::default(), Default::default());
+        a.run("ui.backstage", json!({"value": true, "page": "export"})).unwrap();
+        let mut h = chat_harness(a, egui::vec2(1440.0, 900.0));
+        assert!(h.query_by_label("Print Markup").is_some(), "a chat's Export lacks Print Markup");
+        assert!(h.query_by_label("Discord community").is_none(), "File links to Discord in a chat");
+        h.state_mut().run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
+        h.run_steps(4);
+        assert!(h.query_by_label("Show the community button in the title bar").is_none(), "Options offers the Discord button in a chat");
+
+        let mut desktop = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Mine")), Services::default());
+        desktop.run("ui.backstage", json!({"value": true, "page": "export"})).unwrap();
+        let mut h = chat_harness(desktop, egui::vec2(1440.0, 900.0));
+        assert!(h.query_by_label("Print Markup").is_none(), "the desktop Export page has no Print Markup box");
+        h.state_mut().run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
+        h.run_steps(4);
+        assert!(h.query_by_label("Show the community button in the title bar").is_some());
+    }
+
+    /// Fork 572baa58f: on a phone, Options lists its panes as a menu above the settings (no list
+    /// beside them), and Export's buttons stay within the screen.
+    #[test]
+    fn a_phone_shows_options_panes_as_a_menu_and_export_fits() {
+        let mut a = chat_app(Default::default(), Default::default());
+        a.run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
+        let mut h = chat_harness(a, egui::vec2(390.0, 844.0));
+        assert!(h.query_by_label("Show the mini toolbar when text is selected").is_some(), "General's settings show");
+        assert!(h.query_by_label("Proofing").is_none(), "the pane list is beside the settings on a phone");
+        h.state_mut().run("ui.backstage", json!({"value": true, "page": "export"})).unwrap();
+        h.run_steps(4);
+        let pdf = h.get_by_label("PDF document (*.pdf)").rect();
+        assert!(pdf.max.x <= 390.0, "Export's button leaves the screen: {pdf:?}");
+        // A wide window keeps the list.
+        let mut a = chat_app(Default::default(), Default::default());
+        a.run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
+        let h = chat_harness(a, egui::vec2(1440.0, 900.0));
+        assert!(h.query_by_label("Proofing").is_some(), "the pane list is gone on a wide window");
+    }
+
+    /// Fork 6c884631c: a copy sent to the chat counts as saved only once the messenger took it.
+    /// A send that fails or is cancelled leaves the document unsaved, so Replace with File still
+    /// asks first.
+    #[test]
+    fn a_copy_sent_to_the_chat_is_saved_only_once_the_messenger_took_it() {
+        for (outcome, dirty) in [
+            (crate::async_saves::SaveOutcome::Saved, false),
+            (crate::async_saves::SaveOutcome::Cancelled, true),
+            (crate::async_saves::SaveOutcome::Failed("too big".into()), true),
+        ] {
+            let mut a = chat_app(Default::default(), Default::default());
+            let saves = crate::async_saves::AsyncSaves::default();
+            let last = std::rc::Rc::new(std::cell::Cell::new(0));
+            let (hook, seen) = (saves.clone(), last.clone());
+            a.services.download = Some(Box::new(move |_, _| {
+                seen.set(hook.start());
+                Ok(())
+            }));
+            a.services.async_saves = Some(saves.clone());
+            a.run("text.insert", json!({"text": "Edit "})).unwrap();
+            let r = a.execute("file.saveAs", json!({"path": "Shared.docx"})).unwrap();
+            assert!(r.get("pendingSave").is_some(), "{r}");
+            saves.finish(last.get(), outcome.clone());
+            a.settle_async_saves();
+            assert_eq!(a.session.dirty, dirty, "{outcome:?}");
+        }
+    }
 }
