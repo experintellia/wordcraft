@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Current stable, as upstream builds with. The 1.99.1 pin held only until the fork carried
-  # upstream's fixes for Rust 1.100's new lints (clippy::needless_bool, a duplicated attribute).
-  RUST_TOOLCHAIN: "stable"
+  # Pinned, so a new Rust release can't turn webxdc red without a fork change (1.100's lints did).
+  # Raise it on purpose, in its own commit, once the tree builds clean on the new release.
+  RUST_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # No debuginfo: faster test builds and a smaller cache; results don't change.

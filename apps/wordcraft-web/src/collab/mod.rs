@@ -346,6 +346,8 @@ impl Collab {
                 match Update::decode_v1(&bytes) {
                     Ok(update) => {
                         REPLAYING.with(|r| r.set(Some(hash)));
+                        #[cfg(test)]
+                        tests::crash_on_marked(hash);
                         if let Err(e) = txn.apply_update(update) {
                             log::warn!("ignored a shared update: {e}");
                         }

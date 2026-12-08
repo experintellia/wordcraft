@@ -80,8 +80,9 @@ commit. Every fix above kept its behaviour and its test; what changed:
   instead of a page menu.
 - Paste Formatting shares what it reads: the brush, or else Copy Formatting's pick, which upstream
   now keeps apart.
-- `yrs` stays at 0.28.0, the version `an_update_that_crashed_before_is_left_out` crashes; 0.28.2 no
-  longer does, which would leave the crash guard untested.
+- `yrs` moves to 0.28.2, which no longer panics on the fuzz-found update the crash guard was
+  tested with. `an_update_that_crashed_before_is_left_out` now injects the panic through a
+  test-only hook where `Collab::remote` applies an update, so it no longer depends on a yrs bug.
 - Upstream fix carried here: Read Mode no longer reflows in the measuring pass (it walked the
   columns back every frame). `touch_typing::a_swipe_turns_the_page_in_read_mode` covers it.
 - New guard: `collab::tests::every_saved_field_travels` fails when the document gains a saved field

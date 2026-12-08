@@ -18,9 +18,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Current stable, as upstream builds with. The 1.99.1 pin held only until the fork carried
-  # upstream's fixes for Rust 1.100's new lints (clippy::needless_bool, a duplicated attribute).
-  RUST_TOOLCHAIN: "stable"
+  # Pinned, so a new Rust release can't turn webxdc red without a fork change (1.100's lints did).
+  # Raise it on purpose, in its own commit, once the tree builds clean on the new release.
+  RUST_TOOLCHAIN: "1.100.1"
   # Upstream's craft-fonts commit, so layout tests see the fonts a release build embeds (the
   # checkout is an optional build input, see crates/fonts/build.rs).
   CRAFT_FONTS_REF: b076417b5880bd4154bd22f00695b1d28c6bea83
@@ -66,7 +66,7 @@ jobs:
             pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
             libxi-dev libgtk-3-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers
 
-      - name: Install Rust (stable + clippy, rustfmt, wasm32)
+      - name: Install Rust (pinned + clippy, rustfmt, wasm32)
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt \
             --target wasm32-unknown-unknown
