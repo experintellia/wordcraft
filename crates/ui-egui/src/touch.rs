@@ -20,22 +20,22 @@
 /// The web shell runs on a touch screen (a phone, a tablet): text fields and the page publish
 /// [`text_zones`], and the page takes typing only while the on-screen keyboard is up.
 pub fn set_touch_screen(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(TOUCH_SCREEN), on));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(TOUCH_SCREEN), on));
 }
 
 pub fn touch_screen(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(egui::Id::new(TOUCH_SCREEN))).unwrap_or(false)
+    ctx.data(|d| d.get_temp(egui::Id::unique(TOUCH_SCREEN))).unwrap_or(false)
 }
 
 /// The web shell's text input has (on) or lost (off) the focus a tap gave it: the on-screen
 /// keyboard is up, or gone.
 pub fn set_keyboard_up(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEYBOARD_UP), on));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(KEYBOARD_UP), on));
     ctx.request_repaint();
 }
 
 pub fn keyboard_up(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(egui::Id::new(KEYBOARD_UP))).unwrap_or(false)
+    ctx.data(|d| d.get_temp(egui::Id::unique(KEYBOARD_UP))).unwrap_or(false)
 }
 
 /// Whether the focused page asks for the platform text input (IME, the on-screen keyboard): always,
@@ -79,8 +79,8 @@ pub fn tap_text_zone(ctx: &egui::Context, p: egui::Pos2) -> Option<egui::Rect> {
     let zone = shown_zones(ctx).into_iter().find(|z| z.rect.contains(p))?;
     let tap = if zone.page { Tap::Page(p) } else { Tap::Field(zone.id) };
     ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::new(KEYBOARD_UP), true);
-        d.insert_temp(egui::Id::new(TAPPED), Some(tap));
+        d.insert_temp(egui::Id::unique(KEYBOARD_UP), true);
+        d.insert_temp(egui::Id::unique(TAPPED), Some(tap));
     });
     ctx.request_repaint();
     Some(zone.rect)
@@ -99,8 +99,8 @@ pub(crate) enum Tap {
 /// waiting for it.
 pub(crate) fn begin_pass(ctx: &egui::Context) -> Option<Tap> {
     ctx.data_mut(|d| {
-        d.remove::<Vec<Zone>>(egui::Id::new(ZONES));
-        d.remove_temp::<Option<Tap>>(egui::Id::new(TAPPED)).flatten()
+        d.remove::<Vec<Zone>>(egui::Id::unique(ZONES));
+        d.remove_temp::<Option<Tap>>(egui::Id::unique(TAPPED)).flatten()
     })
 }
 
@@ -115,7 +115,7 @@ pub(crate) fn text_zone(resp: egui::Response) -> egui::Response {
 /// Publishes the visible part of a page (in `layer`) as one of the [`text_zones`].
 pub(crate) fn page_zone(ctx: &egui::Context, rect: egui::Rect, layer: egui::LayerId) {
     if rect.is_positive() && touch_screen(ctx) {
-        add_zone(ctx, Zone { rect, id: egui::Id::new(ZONES), layer, page: true, whole: true });
+        add_zone(ctx, Zone { rect, id: egui::Id::unique(ZONES), layer, page: true, whole: true });
     }
 }
 
@@ -144,7 +144,7 @@ struct Zone {
 }
 
 fn add_zone(ctx: &egui::Context, zone: Zone) {
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<Zone>>(egui::Id::new(ZONES)).push(zone));
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<Zone>>(egui::Id::unique(ZONES)).push(zone));
 }
 
 /// The zones shown: a text field when no window, menu or popup covers it, even in part (its layer
@@ -159,7 +159,7 @@ fn shown_zones(ctx: &egui::Context) -> Vec<Zone> {
 
 /// The zones as [`shown_zones`] lays them out, whether or not the keyboard is up.
 fn placed_zones(ctx: &egui::Context) -> Vec<Zone> {
-    let zones: Vec<Zone> = ctx.data(|d| d.get_temp(egui::Id::new(ZONES))).unwrap_or_default();
+    let zones: Vec<Zone> = ctx.data(|d| d.get_temp(egui::Id::unique(ZONES))).unwrap_or_default();
     // Back to front. The root layer (the page, the ribbon) is no area, so isn't listed: every
     // higher order is above it.
     let layers: Vec<egui::LayerId> = ctx.memory(|m| m.layer_ids().filter(|l| m.areas().is_visible(l)).collect());

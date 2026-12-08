@@ -11,7 +11,17 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Writes `bytes` safely to `path`, replacing an existing destination atomically via a
+/// temporary file. If the destination's folder refuses the temporary file, a new file
+/// is created directly and removed on failure; an existing file is left untouched.
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_checked(path, bytes, || Ok(())).map(|_| ())
+}
+
+/// [`write`], calling `check` once the new bytes are ready, just before they replace (or create)
+/// the destination: an error from it leaves the destination as it was. Returns the new file's
+/// metadata as it was put in place (a rename keeps its size and modified time).
+pub(super) fn write_checked(path: &Path, bytes: &[u8], check: impl FnOnce() -> io::Result<()>) -> io::Result<fs::Metadata> {
     let permissions = match fs::metadata(path) {
         Ok(meta) if meta.is_file() => Some(meta.permissions()),
         Ok(_) => None,
@@ -21,28 +31,95 @@ pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // A new document gets the usual mode (0666 less the umask); a replaced one keeps its own,
     // and its temporary file stays private until that mode is applied.
     let private = permissions.is_some();
-    let written = replace_with(path, private, |file| {
+    let written = replace_with(path, private, check, |file| {
         file.write_all(bytes)?;
         if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
+            keep_permissions(file.set_permissions(permissions))?;
         }
         // Synchronize the prepared file before replacing the destination. Directory durability
         // and network-filesystem/power-loss guarantees are outside this operation's contract.
-        file.sync_all()
+        sync_file(file)
     });
     written.map_err(explain)
 }
 
-fn replace_with(path: &Path, private: bool, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+/// Flushes `file` to stable storage (`sync_all`). On Apple platforms that is a full flush
+/// (`F_FULLFSYNC`); where the file system can't do one (SMB shares and virtual file systems
+/// refuse it with `ENOTSUP` #6155, `EINVAL`, or `ENOTTY`), this falls back to a plain `fsync`,
+/// as Apple's own `removefile` and SQLite do. Plain `fsync` flushes to the drive controller but
+/// does not guarantee disk cache durability; any other error is returned as it is.
+fn sync_file(file: &File) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    let plain = || rustix::fs::fsync(file).map_err(io::Error::from);
+    #[cfg(not(target_vendor = "apple"))]
+    let plain = || Ok(());
+    or_plain_fsync(file.sync_all(), plain)
+}
+
+/// Returns `full`, or calls `fsync()` when `full` failed only because the file system can't do a full flush.
+fn or_plain_fsync(full: io::Result<()>, fsync: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    match full {
+        Err(e) if full_flush_unsupported(&e) => fsync(),
+        other => other,
+    }
+}
+
+/// Whether `e` is a file system refusing a full flush (`F_FULLFSYNC`): `ENOTSUP` (45, SMB),
+/// `EINVAL` (22), or `ENOTTY` (25) on Apple platforms. Never elsewhere: there `sync_all` is a plain `fsync`.
+fn full_flush_unsupported(e: &io::Error) -> bool {
+    const EINVAL: i32 = 22;
+    const ENOTTY: i32 = 25;
+    const ENOTSUP: i32 = 45;
+    cfg!(target_vendor = "apple") && matches!(e.raw_os_error(), Some(ENOTSUP | EINVAL | ENOTTY))
+}
+
+/// A folder that keeps no Unix modes refuses to set one with "Operation not supported": a NAS
+/// share mounted by GVFS (`smb://` in the Linux file manager) refuses every mode change (#3003).
+/// There is no mode to keep there, so the save goes on; any other failure still stops it.
+fn keep_permissions(set: io::Result<()>) -> io::Result<()> {
+    match set {
+        Err(e) if not_supported(&e) => Ok(()),
+        set => set,
+    }
+}
+
+/// ENOTSUP and EOPNOTSUPP, which std doesn't count as `Unsupported` (only ENOSYS), plus that kind.
+fn not_supported(e: &io::Error) -> bool {
+    const CODES: &[i32] = if cfg!(any(target_os = "linux", target_os = "android")) {
+        &[95]
+    } else if cfg!(any(target_os = "macos", target_os = "ios")) {
+        &[45, 102]
+    } else if cfg!(target_os = "openbsd") {
+        &[45, 91]
+    } else if cfg!(target_os = "netbsd") {
+        &[45, 86]
+    } else if cfg!(any(target_os = "freebsd", target_os = "dragonfly")) {
+        &[45]
+    } else {
+        &[]
+    };
+    e.kind() == io::ErrorKind::Unsupported || e.raw_os_error().is_some_and(|code| CODES.contains(&code))
+}
+
+fn replace_with(
+    path: &Path,
+    private: bool,
+    check: impl FnOnce() -> io::Result<()>,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<fs::Metadata> {
     let mut temp = match Temporary::create(path, private) {
         Ok(temp) => temp,
         // macOS only lets an app write the file picked in the Save panel inside a protected
         // folder (Desktop, Documents, Downloads, iCloud Drive), not a sibling temporary file
         // (#2138); a read-only folder refuses it too.
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return create_directly(path, e, prepare),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            check()?;
+            return create_directly(path, e, prepare);
+        }
         Err(e) => return Err(e),
     };
     prepare(temp.file()?)?;
+    check()?;
     temp.commit(path)
 }
 
@@ -50,7 +127,7 @@ fn replace_with(path: &Path, private: bool, prepare: impl FnOnce(&mut File) -> i
 /// yet is created directly (there is no previous version to lose) and removed again if the save
 /// fails. Anything already at `path` is left untouched: overwriting it in place could destroy the
 /// only copy, so the error says how to save safely instead.
-fn create_directly(path: &Path, refused: io::Error, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn create_directly(path: &Path, refused: io::Error, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<fs::Metadata> {
     // `create_new` never opens an existing file or follows a link, so it can't touch one.
     let mut file = match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(file) => file,
@@ -63,8 +140,13 @@ fn create_directly(path: &Path, refused: io::Error, prepare: impl FnOnce(&mut Fi
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(guided(e, "WordCraft can't create files in this folder.")),
         Err(e) => return Err(e),
     };
-    let Err(failed) = prepare(&mut file) else {
-        return Ok(());
+    // Closed before its metadata is read: Windows settles a file's last-write time only then.
+    let failed = match prepare(&mut file) {
+        Ok(()) => {
+            drop(file);
+            return fs::metadata(path);
+        }
+        Err(failed) => failed,
     };
     drop(file);
     match fs::remove_file(path) {
@@ -150,12 +232,15 @@ impl Temporary {
         self.file.as_mut().ok_or_else(|| io::Error::other("save temporary file is closed"))
     }
 
-    fn commit(mut self, destination: &Path) -> io::Result<()> {
-        // Close before replacement, including on Windows.
+    /// Put the file in place of `destination`; returns its metadata as it went in. It is closed
+    /// first, before replacement and before the metadata is read: Windows settles a file's
+    /// last-write time only once its writing handles close, and a rename keeps it.
+    fn commit(mut self, destination: &Path) -> io::Result<fs::Metadata> {
         drop(self.file.take());
+        let meta = fs::metadata(&self.path)?;
         fs::rename(&self.path, destination)?;
         self.committed = true;
-        Ok(())
+        Ok(meta)
     }
 }
 
@@ -199,10 +284,15 @@ mod tests {
             let d = Scratch::new();
             let path = d.target();
             fs::write(&path, b"Original bytes.").unwrap();
-            let err = replace_with(&path, true, |file| {
-                file.write_all(if partial { b"Partial" } else { b"Complete replacement bytes." })?;
-                Err(io::Error::other("injected preparation failure"))
-            })
+            let err = replace_with(
+                &path,
+                true,
+                || Ok(()),
+                |file| {
+                    file.write_all(if partial { b"Partial" } else { b"Complete replacement bytes." })?;
+                    Err(io::Error::other("injected preparation failure"))
+                },
+            )
             .unwrap_err();
             assert!(err.to_string().contains("injected"));
             assert_eq!(fs::read(&path).unwrap(), b"Original bytes.");
@@ -245,6 +335,53 @@ mod tests {
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 2);
     }
 
+    /// #3003: a folder that refuses mode changes (a GVFS-mounted NAS share) still takes the
+    /// save; a refused mode change for any other reason still stops it and keeps the original.
+    #[test]
+    fn a_folder_without_unix_modes_still_takes_the_save() {
+        let d = Scratch::new();
+        let path = d.target();
+        fs::write(&path, b"Original bytes.").unwrap();
+        replace_with(
+            &path,
+            true,
+            || Ok(()),
+            |file| {
+                file.write_all(b"Saved on the share.")?;
+                keep_permissions(Err(io::Error::from(io::ErrorKind::Unsupported)))?;
+                file.sync_all()
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"Saved on the share.");
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+
+        let err = replace_with(
+            &path,
+            true,
+            || Ok(()),
+            |file| {
+                file.write_all(b"Refused.")?;
+                keep_permissions(Err(io::Error::from(io::ErrorKind::PermissionDenied)))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"Saved on the share.");
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+    }
+
+    /// GVFS reports a refused mode change as ENOTSUP, which std leaves uncategorized; other OS
+    /// errors still stop the save.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn enotsup_from_the_os_is_an_unsupported_mode_change() {
+        let enotsup = if cfg!(target_os = "linux") { 95 } else { 45 };
+        assert!(keep_permissions(Err(io::Error::from_raw_os_error(enotsup))).is_ok());
+        let eacces = 13;
+        assert!(keep_permissions(Err(io::Error::from_raw_os_error(eacces))).is_err());
+    }
+
     /// Makes `dir` read-only while `f` runs. `None` when running as root, where the folder isn't
     /// read-only to us.
     #[cfg(unix)]
@@ -285,10 +422,15 @@ mod tests {
         let path = d.target();
         fs::write(&path, b"Original bytes.").unwrap();
         let Some(result) = in_read_only(&d.0, || {
-            replace_with(&path, true, |file| {
-                file.write_all(b"Partial")?;
-                Err(io::Error::other("injected partial write failure"))
-            })
+            replace_with(
+                &path,
+                true,
+                || Ok(()),
+                |file| {
+                    file.write_all(b"Partial")?;
+                    Err(io::Error::other("injected partial write failure"))
+                },
+            )
         }) else {
             return;
         };
@@ -382,5 +524,42 @@ mod tests {
         write(&path, b"Saved again.").unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
         assert_eq!(fs::read(&path).unwrap(), b"Saved again.");
+    }
+
+    /// A share that refuses the full flush (`F_FULLFSYNC`, #6155) still saves through a plain fsync
+    /// on Apple platforms; every other sync error still fails the save.
+    #[test]
+    fn a_refused_full_flush_falls_back_to_a_plain_fsync_on_apple_only() {
+        use std::cell::Cell;
+        let refused = |errno| Err(io::Error::from_raw_os_error(errno));
+        for (errno, name) in [(45, "ENOTSUP, SMB"), (22, "EINVAL"), (25, "ENOTTY")] {
+            let fsynced = Cell::new(false);
+            let r = or_plain_fsync(refused(errno), || {
+                fsynced.set(true);
+                Ok(())
+            });
+            let apple = cfg!(target_vendor = "apple");
+            assert_eq!(r.is_ok(), apple, "{name}");
+            assert_eq!(fsynced.get(), apple, "{name}: the plain fsync runs only on Apple platforms");
+        }
+        // The plain fsync's own failure is reported.
+        if cfg!(target_vendor = "apple") {
+            let r = or_plain_fsync(refused(45), || Err(io::Error::from_raw_os_error(5)));
+            assert_eq!(r.map_err(|e| e.raw_os_error()), Err(Some(5)));
+        }
+        // Real errors (EIO, ENOSPC, EACCES) never fall back, and success needs no fallback.
+        for errno in [5, 28, 13] {
+            let r = or_plain_fsync(refused(errno), || panic!("no fallback for errno {errno}"));
+            assert_eq!(r.map_err(|e| e.raw_os_error()), Err(Some(errno)));
+        }
+        assert!(or_plain_fsync(Ok(()), || panic!("no fallback after a full flush")).is_ok());
+    }
+
+    #[test]
+    fn sync_file_flushes_a_local_file() {
+        let d = Scratch::new();
+        let path = d.0.join("f.bin");
+        let file = OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
+        sync_file(&file).unwrap();
     }
 }

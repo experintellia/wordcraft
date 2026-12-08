@@ -20,7 +20,7 @@ concurrency:
 env:
   # Upstream's craft-fonts commit, so layout tests see the fonts a release build embeds (the
   # checkout is an optional build input, see crates/fonts/build.rs).
-  CRAFT_FONTS_REF: 8dcdacd5153e64560d109541a47d806f26f048c0
+  CRAFT_FONTS_REF: b076417b5880bd4154bd22f00695b1d28c6bea83
 
 jobs:
   gate:
@@ -43,6 +43,19 @@ jobs:
           ref: ${{ env.CRAFT_FONTS_REF }}
           path: craft-fonts
 
+      # Interface translations, spelling and hyphenation data (optional build input since upstream
+      # moved them out; proofing tests need it), at the commit craft-i18n.rev pins.
+      - name: Read the craft-i18n pin
+        id: i18n
+        run: echo "rev=$(tr -d '[:space:]' < craft-i18n.rev)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out craft-i18n
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/craft-i18n
+          ref: ${{ steps.i18n.outputs.rev }}
+          path: craft-i18n
+
       - name: Install Linux build dependencies (winit, wgpu, rfd)
         run: |
           sudo apt-get update
@@ -63,6 +76,7 @@ jobs:
       - name: Quality gate
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_I18N_DIR: ${{ github.workspace }}/craft-i18n
         run: cargo xtask ci
 
       # The gate only checks the wasm build; the fork's web app is what ships, so lint it too.

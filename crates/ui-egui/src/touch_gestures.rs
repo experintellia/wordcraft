@@ -62,7 +62,7 @@ pub struct Gestures {
     queue: VecDeque<Vec<Event>>,
     /// Scroll not yet applied (screen points, positive = content moves down/right).
     scroll: Vec2,
-    momentum: crate::scroll::Momentum,
+    momentum: crate::touch_momentum::Momentum,
     /// A primary press passed through to egui and isn't released yet (a pen's), and whether one was
     /// before this frame (a finger's own press comes in the frame of its touch).
     pointer_down: bool,
@@ -98,7 +98,7 @@ impl Gestures {
         let now = raw.time.unwrap_or(self.clock + f64::from(raw.predicted_dt));
         self.clock = now;
         // Pens (an iPad's Pencil also sends touches) select as with a mouse.
-        let stylus: Vec<TouchId> = ctx.data_mut(|d| d.remove_temp::<Vec<TouchId>>(egui::Id::new(STYLUS))).unwrap_or_default();
+        let stylus: Vec<TouchId> = ctx.data_mut(|d| d.remove_temp::<Vec<TouchId>>(egui::Id::unique(STYLUS))).unwrap_or_default();
         let (hold, ours) = (ctx.options(|o| o.input_options.max_click_duration), |p: Pos2| {
             page.is_some_and(|r| r.contains(p)) && ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)
         });
@@ -108,7 +108,7 @@ impl Gestures {
         }
         // A finger alone on the screen: a touch still followed lost its end (lifted where nothing
         // reported it), and is done.
-        let alone = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(ALONE))).unwrap_or(false);
+        let alone = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(ALONE))).unwrap_or(false);
         let mut out = if alone { self.abandon() } else { self.queue.pop_front().unwrap_or_default() };
         self.down_before = self.pointer_down;
         self.finger = !out.is_empty();
@@ -158,7 +158,7 @@ impl Gestures {
             ctx.request_repaint();
         }
         let held = matches!(self.phase, Phase::Hold { .. });
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(HELD), held));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(HELD), held));
         raw.events = out;
     }
 
@@ -381,13 +381,13 @@ impl Gestures {
 
 /// Whether a long press holds the page (the web shell then takes the finger for no tap).
 pub fn long_pressed(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(egui::Id::new(HELD))).unwrap_or(false)
+    ctx.data(|d| d.get_temp(egui::Id::unique(HELD))).unwrap_or(false)
 }
 
 /// The web shell saw a finger land with no other on the screen: any gesture still in progress
 /// lost its end.
 pub fn finger_alone(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(ALONE), true));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ALONE), true));
 }
 
 fn touch_event(id: TouchId, phase: TouchPhase, pos: Pos2) -> Event {
@@ -396,7 +396,7 @@ fn touch_event(id: TouchId, phase: TouchPhase, pos: Pos2) -> Event {
 
 /// The web shell saw these touches start from a pen (Safari's `touchType` "stylus").
 pub fn stylus(ctx: &egui::Context, id: TouchId) {
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<TouchId>>(egui::Id::new(STYLUS)).push(id));
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<TouchId>>(egui::Id::unique(STYLUS)).push(id));
 }
 
 const STYLUS: &str = "wordcraft.touch_stylus";
