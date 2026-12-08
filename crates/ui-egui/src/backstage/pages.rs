@@ -221,8 +221,10 @@ fn markup_box(ui: &mut Ui, app: &mut WordApp) {
     let out = Checkbox::new(Bind::bound(&mut markup))
         .label(label("Print Markup"))
         .tooltip(
-            tl!("Comments beside each page and tracked changes in PDFs, prints and images; a comment list at the end of web pages, Markdown and text.")
-                .to_owned(),
+            tl!(
+                "Comments beside each page and tracked changes in PDFs, prints and images; a comment list at the end of web pages, Markdown and text."
+            )
+            .to_owned(),
         )
         .show(ui);
     if out.value().is_some() {

@@ -16,6 +16,9 @@
 //! either host mode.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+// Shared editing in a messenger (webxdc): orders the members' edits.
+#[cfg(any(target_arch = "wasm32", test))]
+mod collab;
 #[cfg(any(target_arch = "wasm32", test))]
 mod prefs;
 

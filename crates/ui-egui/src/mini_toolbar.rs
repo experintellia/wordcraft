@@ -202,6 +202,7 @@ pub(crate) fn members(app: &mut WordApp, ui: &mut Ui, preview: bool) {
                     // `text` is rebuilt from the selection on every pass: the box keeps what is typed until Enter.
                     let combo = ComboBox::new(tl!("Font Size").to_string(), Bind::bound(&mut text).policy(EditPolicy::OnCommit), &sizes).show(ui);
                     crate::ribbon::common::painted_ibeam_over(ui, &combo.edit.response);
+                    crate::touch::text_zone(&combo.edit.response);
                     follow_list(app, preview, &combo.preview, |v| {
                         v.trim().parse::<f64>().ok().map(|x| ("format.size".to_string(), json!({"size": x})))
                     });

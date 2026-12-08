@@ -22,6 +22,8 @@ use wordcraft_ui_egui::prefs::Prefs;
 use wordcraft_ui_egui::{Services, WordApp};
 
 mod font_store;
+mod touch;
+mod webxdc;
 const CANVAS_ID: &str = "wordcraft_canvas";
 const LOADING_ID: &str = "wordcraft_loading";
 
@@ -44,6 +46,8 @@ pub fn start() {
         let bridge = crate::host::Bridge::detect(&canvas);
         let app_bridge = bridge.clone();
         let dirty = Rc::new(Cell::new(false));
+        // In a messenger (webxdc) the document is the chat's, laid out with bundled fonts only.
+        let xdc = webxdc::api();
         let mut options = eframe::WebOptions::default();
         if query().contains("webgl")
             && let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup
@@ -59,8 +63,12 @@ pub fn start() {
                         log::info!("wordcraft-web: wgpu backend {:?}", rs.adapter.get_info().backend);
                     }
                     let ctx = cc.egui_ctx.clone();
+                    // Phones and tablets: a tap on the page or a text field opens the on-screen keyboard.
+                    let gestures = touch::install(&ctx, CANVAS_ID);
                     // Fonts the user added on an earlier visit (#582); the app notices them arrive.
-                    font_store::load_all(ctx.clone());
+                    if xdc.is_none() {
+                        font_store::load_all(ctx.clone());
+                    }
 
                     // The clipboard: the browser's paste event feeds it; a late paste (a picture read
                     // asynchronously) arrives through `late_offers`. The pass clock counts frames, so a late
@@ -94,13 +102,19 @@ pub fn start() {
 
                     // Files: the browser's pickers and downloads; a host page stores what is saved instead.
                     let browser = Arc::new(BrowserFiles::new(waker(&ctx)));
+                    // In a messenger edits are shared as they happen, and `sendToChat` may never settle: a
+                    // guard would only stop the app from closing (Electron cancels the close without asking).
                     if app_bridge.is_none()
+                        && xdc.is_none()
                         && let Err(e) = guard_unload(dirty.clone(), browser.clone())
                     {
                         log::error!("no unsaved-changes guard: {e}");
                     }
-                    let files: Arc<dyn Files> =
-                        if app_bridge.is_some() { Arc::new(crate::host::HostedFiles::new(browser.clone())) } else { browser.clone() };
+                    let files: Arc<dyn Files> = match (&xdc, &app_bridge) {
+                        (Some(api), _) => Arc::new(webxdc::XdcFiles::new(api.clone(), browser.clone(), waker(&ctx))),
+                        (None, Some(_)) => Arc::new(crate::host::HostedFiles::new(browser.clone())),
+                        (None, None) => browser.clone(),
+                    };
 
                     let host = Arc::new(
                         Host::builder(wordcraft_ui_egui::APP)
@@ -114,7 +128,7 @@ pub fn start() {
                     let (intake, sender) = FileIntake::new(Wake::new(waker(&ctx)));
 
                     // In host mode the parent sends the document to edit; no sample meanwhile.
-                    let sample = app_bridge.is_none() && query().contains("sample");
+                    let sample = app_bridge.is_none() && xdc.is_none() && query().contains("sample");
                     let doc = if sample { wordcraft_engine::sample::sample_document() } else { wordcraft_engine::blank_document(&region) };
                     let mut session = Session::new(doc);
                     session.system_region = region;
@@ -122,6 +136,9 @@ pub fn start() {
                     let mut services = services(&host, ctx.clone(), dirty, messages.clone(), intake);
                     if let Some(bridge) = &app_bridge {
                         bridge.connect(&mut services, sender.clone());
+                    }
+                    if xdc.is_some() {
+                        webxdc::fit(&mut services);
                     }
                     let requests = crate::api::install(ctx.clone());
                     let mut app =
@@ -135,7 +152,7 @@ pub fn start() {
                         app.session.set_document(doc);
                     }
                     // No document to show: start on File › Home, as the desktop app does (#766).
-                    if !sample {
+                    if !sample && xdc.is_none() {
                         app.start_screen();
                     }
                     // The host's name for the user signs this visit's work, but isn't stored as the
@@ -148,7 +165,19 @@ pub fn start() {
                         crate::host::Bridge::set_author(&mut app, &name);
                         author = crate::prefs::HostAuthor::new(&app.session.author, &own);
                     }
-                    Ok(Box::new(WebShell { app, sender, messages, settings, author }))
+                    // In a chat the author is the chat name, not one stored on an earlier visit, nor stored itself.
+                    if let Some(api) = &xdc {
+                        let own = app.session.author.clone();
+                        webxdc::chat_name(api, &mut app.session);
+                        author = crate::prefs::HostAuthor::new(&app.session.author, &own);
+                    }
+                    // The chat's one document, edited by everyone in it.
+                    let shared = xdc.clone().map(|api| Rc::new(RefCell::new(webxdc::Shared::new(api, &mut app, ctx.clone()))));
+                    let app = Rc::new(RefCell::new(app));
+                    if let Some(shared) = &shared {
+                        webxdc::flush_on_hide(app.clone(), shared.clone());
+                    }
+                    Ok(Box::new(WebShell { app, sender, messages, settings, author, fitted: false, shared, gestures }))
                 }),
             )
             .await;
@@ -192,12 +221,19 @@ fn copy_out(ctx: &egui::Context, flavors: &[Flavor]) -> Result<usize, ClipboardE
 /// Wraps the app to read dropped files asynchronously (browsers can't read them synchronously)
 /// and feed them through the intake.
 struct WebShell {
-    app: WordApp,
+    /// Shared with the page-hide handler inside a messenger (it runs between frames).
+    app: Rc<RefCell<WordApp>>,
     sender: IntakeSender,
     messages: Rc<RefCell<Vec<String>>>,
     settings: SharedSettings<Prefs>,
     /// Set when a host page named the user: its name is not kept in the stored preferences.
     author: Option<crate::prefs::HostAuthor>,
+    /// On a phone the page starts fitted to the screen's width (once the screen's size is known).
+    fitted: bool,
+    /// Inside a messenger: the shared document.
+    shared: Option<Rc<RefCell<webxdc::Shared>>>,
+    /// Touch and mouse events for egui that eframe didn't see (`touch`).
+    gestures: touch::Gestures,
 }
 
 impl eframe::App for WebShell {
@@ -205,11 +241,24 @@ impl eframe::App for WebShell {
     /// then ticks the settings store, which writes changed preferences to browser storage at once
     /// (a reload or closed tab never runs an exit path). The browser has no window-close path.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let Ok(mut app) = self.app.try_borrow_mut() else { return };
+        if let Some(shared) = &self.shared
+            && let Ok(mut shared) = shared.try_borrow_mut()
+        {
+            shared.before(&mut app);
+        }
         let msgs = std::mem::take(&mut *self.messages.borrow_mut());
         for msg in msgs {
-            self.app.status(msg);
+            app.status(msg);
         }
-        self.app.logic(ctx);
+        app.logic(ctx);
+        // Once there is a page (the Start screen may come first).
+        if !self.fitted && ctx.content_rect().width() > 0.0 && app.has_document() {
+            self.fitted = true;
+            if wordcraft_ui_egui::narrow(ctx) {
+                let _ = app.execute("view.pageWidth", serde_json::json!({}));
+            }
+        }
         if let Some(author) = &self.author {
             author.keep_own_author(&self.settings);
         }
@@ -233,13 +282,25 @@ impl eframe::App for WebShell {
                 }
             });
         }
-        embed::before_input(ctx, |out| self.app.frame_input(out));
+        // Ahead of eframe's own: a forwarded press comes before the release eframe saw.
+        let mut events = self.gestures.take();
+        events.append(&mut raw.events);
+        raw.events = events;
+        let Ok(mut app) = self.app.try_borrow_mut() else { return };
+        app.touch_input(ctx, raw);
+        embed::before_input(ctx, |out| app.frame_input(out));
     }
 
     /// Draws the app.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // No `embed::before_ui`: it fits and routes a native window, and the page's canvas is neither.
-        self.app.ui(ui);
+        let Ok(mut app) = self.app.try_borrow_mut() else { return };
+        app.ui(ui);
+        if let Some(shared) = &self.shared
+            && let Ok(mut shared) = shared.try_borrow_mut()
+        {
+            shared.after(&mut app);
+        }
     }
 }
 

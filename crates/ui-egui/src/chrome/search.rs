@@ -115,6 +115,9 @@ pub(super) fn show(app: &mut WordApp, ui: &mut Ui, compact: bool) -> egui::Rect 
             .suggested((Label::from(tl!("Suggested").to_string()), suggested))
             .fallback(WordTemplate::new(tl!("Find “{text}” in the document")))
             .show(ui);
+        if !compact {
+            crate::touch::text_zone(&out.response);
+        }
         (rect.unwrap_or(out.response.rect), out, cache)
     });
     app.search_cache = Some(cache);

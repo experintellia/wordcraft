@@ -38,12 +38,6 @@ pub fn keyboard_up(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::unique(KEYBOARD_UP))).unwrap_or(false)
 }
 
-/// Whether the focused page asks for the platform text input (IME, the on-screen keyboard): always,
-/// but on a touch screen only once a tap on the page brought the keyboard up.
-pub(crate) fn page_takes_typing(ctx: &egui::Context) -> bool {
-    !touch_screen(ctx) || keyboard_up(ctx)
-}
-
 /// Where a tap types this frame, in points: the visible pages (in pieces around the windows, menus
 /// and popups over them) and the text fields none of those covers. None while the keyboard is up
 /// (the input then follows the text cursor).
@@ -77,10 +71,13 @@ pub(crate) fn note_keyboard(ctx: &egui::Context) {
 /// place the caret there (a page) or focus the text field there. Returns the zone tapped.
 pub fn tap_text_zone(ctx: &egui::Context, p: egui::Pos2) -> Option<egui::Rect> {
     let zone = shown_zones(ctx).into_iter().find(|z| z.rect.contains(p))?;
-    let tap = if zone.page { Tap::Page(p) } else { Tap::Field(zone.id) };
+    let tap = if zone.page { Tap::Page(p) } else { Tap::Field(p) };
     ctx.data_mut(|d| {
         d.insert_temp(egui::Id::unique(KEYBOARD_UP), true);
         d.insert_temp(egui::Id::unique(TAPPED), Some(tap));
+        // Until what was tapped takes the keyboard (its click comes over the next frames), the input
+        // is kept where it was tapped, so the browser doesn't blur it (the keyboard would go down).
+        d.insert_temp(egui::Id::unique(TAP_HOLD), Some(TapHold { id: zone.id, rect: zone.rect, frames: MAX_KEPT }));
     });
     ctx.request_repaint();
     Some(zone.rect)
@@ -91,8 +88,8 @@ pub fn tap_text_zone(ctx: &egui::Context, p: egui::Pos2) -> Option<egui::Rect> {
 pub(crate) enum Tap {
     /// Place the caret at this point of the page (a click there).
     Page(egui::Pos2),
-    /// Focus this text field.
-    Field(egui::Id),
+    /// Focus the text field at this point (a click there, which also places its cursor).
+    Field(egui::Pos2),
 }
 
 /// Starts a frame: drops the last frame's zones (this frame publishes its own).
@@ -105,18 +102,53 @@ pub(crate) fn take_tap(ctx: &egui::Context) -> Option<Tap> {
     ctx.data_mut(|d| d.remove_temp::<Option<Tap>>(egui::Id::unique(TAPPED)).flatten())
 }
 
+/// Marks a widget as a text field where [`zone_text_fields`] can't tell it is one: a field the
+/// framework draws as a plain focusable box until it is focused (the title bar's search box). The
+/// mark lasts, since the framework may replay the widget's slot without running its code: every
+/// pass that shows the widget publishes it as one of the [`text_zones`].
+pub(crate) fn text_zone(resp: &egui::Response) {
+    if touch_screen(&resp.ctx) {
+        resp.ctx.data_mut(|d| {
+            let marked = d.get_temp_mut_or_default::<Vec<egui::Id>>(egui::Id::unique(MARKED));
+            if !marked.contains(&resp.id) && marked.len() < MAX_MARKED {
+                marked.push(resp.id);
+            }
+        });
+    }
+}
+
+/// Most widgets [`text_zone`] marks.
+const MAX_MARKED: usize = 64;
+
 /// Publishes every enabled, visible text field drawn this pass as one of the [`text_zones`]: the
-/// fields egui marked as text edits among the focus candidates (`Memory::mark_text_candidate`),
+/// text edits among the focus candidates (`Memory::mark_text_candidate`, or the widget's info),
 /// whichever widget library drew them. `page`: the page's viewport, whose own editor is a page zone
 /// instead. Runs at the end of the pass, once every field is drawn.
 pub(crate) fn zone_text_fields(ctx: &egui::Context, page: Option<egui::Rect>) {
     if !touch_screen(ctx) {
         return;
     }
-    let ids: Vec<egui::Id> = ctx.memory(|m| m.focus_candidates().iter().filter(|c| c.text).map(|c| c.id).collect());
+    let candidates: Vec<(egui::Id, bool)> = ctx.memory(|m| m.focus_candidates().iter().map(|c| (c.id, c.text)).collect());
+    // A field the framework shows idle (no editor this pass) registers for focus without the text mark: the editor
+    // it showed before left its state.
+    let marked: Vec<egui::Id> = ctx.data(|d| d.get_temp(egui::Id::unique(MARKED))).unwrap_or_default();
+    let candidates: Vec<(egui::Id, bool)> = candidates
+        .into_iter()
+        .map(|(id, text)| (id, text || egui::text_edit::TextEditState::load(ctx, id).is_some()))
+        .chain(marked.into_iter().map(|id| (id, true)))
+        .collect();
     let fields: Vec<Zone> = ctx.viewport(|v| {
-        ids.iter()
-            .filter_map(|id| v.this_pass.widgets.get(*id))
+        let widgets = &v.this_pass.widgets;
+        let text = |(id, marked): &(egui::Id, bool)| {
+            *marked
+                || widgets
+                    .info(*id)
+                    .is_some_and(|i| matches!(i.role, egui::Role::TextInput | egui::Role::MultilineTextInput | egui::Role::SearchInput))
+        };
+        candidates
+            .iter()
+            .filter(|c| text(c))
+            .filter_map(|(id, _)| widgets.get(*id))
             .filter(|w| w.enabled && w.visible)
             .filter(|w| !(w.layer_id == egui::LayerId::background() && page.is_some_and(|p| p.contains_rect(w.interact_rect))))
             .map(|w| Zone { rect: w.interact_rect, id: w.id, layer: w.layer_id, page: false, whole: true })
@@ -125,6 +157,98 @@ pub(crate) fn zone_text_fields(ctx: &egui::Context, page: Option<egui::Rect>) {
     for zone in fields {
         add_zone(ctx, zone);
     }
+}
+
+/// What the drawn window's pass says about the page and the platform text input, for [`ImeGatePlugin`].
+#[derive(Clone, Copy, Default)]
+struct ImeGate {
+    /// The page has the keyboard focus.
+    page_focused: bool,
+}
+
+/// The page's platform text input as last published, and the passes since that kept it without the page.
+#[derive(Clone, Default)]
+struct HeldIme {
+    ime: Option<egui::output::IMEOutput>,
+    kept: u32,
+}
+
+/// A tap's zone, kept as the platform text input for a few frames ([`tap_text_zone`]).
+#[derive(Clone, Copy)]
+struct TapHold {
+    id: egui::Id,
+    rect: egui::Rect,
+    frames: u32,
+}
+
+/// Most passes the page's text input is kept while a button the page hands the keyboard back to
+/// (the ribbon's, the mini toolbar's) holds the focus.
+const MAX_KEPT: u32 = 4;
+
+/// Records whether the page has the keyboard focus this pass, and from the first call on, gates the
+/// platform text input of each frame's output (after the framework wrote it): see [`ImeGatePlugin`].
+pub(crate) fn end_pass(ctx: &egui::Context, page_focused: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(GATE), ImeGate { page_focused }));
+    // egui adds a plugin type once.
+    ctx.add_plugin(ImeGatePlugin::default());
+}
+
+/// On a touch screen: until a tap on the page brought the on-screen keyboard up, the focused page
+/// asks for no platform text input, so the browser doesn't focus the shell's input from script with
+/// no keyboard to show. While the keyboard is up, a press on a button that hands the keyboard back
+/// to the page (the ribbon's, the mini toolbar's) moves egui's focus for a pass or two: the page's
+/// text input is kept meanwhile, since a frame without it makes the browser blur its input, which
+/// puts the keyboard down (iOS).
+#[derive(Default)]
+struct ImeGatePlugin {
+    held: HeldIme,
+}
+
+impl egui::Plugin for ImeGatePlugin {
+    fn debug_name(&self) -> &'static str {
+        "wordcraft.touch_ime"
+    }
+
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        if !touch_screen(ctx) {
+            return;
+        }
+        let gate: ImeGate = ctx.data(|d| d.get_temp(egui::Id::unique(GATE))).unwrap_or_default();
+        let up = keyboard_up(ctx);
+        let ime = &mut output.platform_output.ime;
+        let hold = ctx.data_mut(|d| d.remove_temp::<Option<TapHold>>(egui::Id::unique(TAP_HOLD))).flatten();
+        if let Some(hold) = hold.filter(|h| ime.is_none() && up && h.frames > 0) {
+            *ime = Some(egui::output::IMEOutput::new(hold.id, 0, egui::IMEPurpose::Normal, hold.rect, hold.rect));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique(TAP_HOLD), Some(TapHold { frames: hold.frames - 1, ..hold })));
+            return;
+        }
+        match ime.clone() {
+            Some(_) if gate.page_focused && !up => *ime = None,
+            Some(page) if gate.page_focused => self.held = HeldIme { ime: Some(page), kept: 0 },
+            // Another field took the keyboard.
+            Some(_) => self.held = HeldIme::default(),
+            None if up
+                && self.held.ime.is_some()
+                && self.held.kept < MAX_KEPT
+                && ctx.memory(|m| m.focused()).is_none_or(|id| !is_text_field(ctx, id)) =>
+            {
+                self.held.kept += 1;
+                *ime = self.held.ime.clone();
+            }
+            None => self.held = HeldIme::default(),
+        }
+    }
+}
+
+fn is_text_field(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.memory(|m| m.focus_candidates().iter().any(|c| c.id == id && c.text))
+        || egui::text_edit::TextEditState::load(ctx, id).is_some()
+        || ctx.viewport(|v| {
+            v.prev_pass
+                .widgets
+                .info(id)
+                .is_some_and(|i| matches!(i.role, egui::Role::TextInput | egui::Role::MultilineTextInput | egui::Role::SearchInput))
+        })
 }
 
 /// Publishes the visible part of a page (in `layer`) as one of the [`text_zones`].
@@ -246,6 +370,9 @@ pub(crate) fn subtract(rect: egui::Rect, holes: &[egui::Rect]) -> Vec<egui::Rect
     pieces
 }
 
+const MARKED: &str = "wordcraft.touch_marked_fields";
+const TAP_HOLD: &str = "wordcraft.touch_tap_hold";
+const GATE: &str = "wordcraft.touch_ime_gate";
 const TOUCH_SCREEN: &str = "wordcraft.touch_screen";
 const KEYBOARD_UP: &str = "wordcraft.keyboard_up";
 const ZONES: &str = "wordcraft.text_zones";

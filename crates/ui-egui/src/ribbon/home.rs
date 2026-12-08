@@ -134,6 +134,7 @@ fn font_size_box(ui: &mut Ui, app: &mut WordApp, current: &str) {
             let out = craft::ui::pickers::ComboBox::new(tl!("Font Size").to_string(), Bind::given(size.clone()), font_size_entries())
                 .tooltip(tl!("Font Size").to_string())
                 .show(ui);
+            crate::touch::text_zone(&out.edit.response);
             (out.edit, ())
         },
         |_: &()| None,

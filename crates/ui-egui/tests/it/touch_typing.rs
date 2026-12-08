@@ -59,7 +59,7 @@ fn ime(h: &egui_kittest::Harness<'_, WordApp>) -> bool {
 
 /// The zones as the web shell reads them, at the end of the pass.
 fn zones(h: &mut egui_kittest::Harness<'_, WordApp>) -> (Vec<egui::Rect>, Vec<egui::Rect>) {
-    let id = egui::Id::new("test.zones");
+    let id = egui::Id::unique("test.zones");
     h.ctx.on_end_pass(
         "test.zones",
         std::sync::Arc::new(move |ui: &mut egui::Ui| {
@@ -136,8 +136,9 @@ fn a_tap_on_a_text_field_focuses_it_with_the_keyboard_up() {
     assert!(ime(&h));
     h.event(egui::Event::Text("clay".into()));
     h.frames(2);
-    assert_eq!(caret(&h).off, 0, "typing went into the field, not the page");
-    assert!(!h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body).contains("clayKilns"));
+    // Typing went into the field (whose search selects the first match), not the page.
+    assert!(!h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body).contains("clayKilns"), "typing went into the field");
+    assert_eq!(h.state().session.selected_text().trim(), "clay", "the pane found what was typed");
 }
 
 /// The interactable windows, menus and popups shown over the page.
@@ -160,13 +161,18 @@ fn a_dialog_over_the_page_cuts_a_hole_in_the_text_input() {
     let mut h = harness(true);
     h.state_mut().run("format.fontDialog", json!({})).unwrap();
     h.frames(3);
-    assert!(h.state().dialog.is_some());
+    assert!(!h.state_mut().dialog_host_mut().is_empty());
     let (text, whole) = zones(&mut h);
     let covers = floating(&h);
     assert!(!covers.is_empty());
     let (fields, pieces): (Vec<_>, Vec<_>) = text.into_iter().partition(|z| covers.iter().any(|c| c.contains_rect(*z)));
     assert!(!fields.is_empty(), "the dialog's fields take a tap");
-    assert_around(&pieces, &covers);
+    // A modal dialog leaves the page no taps at all; a modeless one cuts holes in it.
+    if h.state_mut().dialog_host_mut().shows_modal() {
+        assert!(pieces.is_empty(), "the page under a modal dialog takes no tap: {pieces:?}");
+    } else {
+        assert_around(&pieces, &covers);
+    }
     assert!(whole.is_empty(), "without clip paths the input lies over no page partly covered");
     let hole = covers[0].center();
     if !fields.iter().any(|z| z.contains(hole)) {
@@ -183,7 +189,12 @@ fn a_menu_open_leaves_the_page_to_dismiss_it() {
     lift(&mut h, p);
     assert!(h.state().canvas.context_menu_open);
     let (text, pages) = zones(&mut h);
-    assert!(pages.is_empty() && text.is_empty(), "a tap beside the menu (the page, the ribbon's boxes) only dismisses it: {text:?}");
+    let covers = floating(&h);
+    // The mini toolbar over the menu keeps its own boxes.
+    assert!(
+        pages.is_empty() && text.iter().all(|z| covers.iter().any(|c| c.contains_rect(*z))),
+        "a tap beside the menu (the page, the ribbon's boxes) only dismisses it: {text:?}"
+    );
     assert!(!wordcraft_ui_egui::tap_opens_keyboard(&h.ctx, p), "nor opens the keyboard from the canvas");
     assert_eq!(wordcraft_ui_egui::tap_text_zone(&h.ctx, p), None);
 }
@@ -303,21 +314,21 @@ fn long_document(touch: bool) -> egui_kittest::Harness<'static, WordApp> {
 }
 
 fn page_middle(h: &egui_kittest::Harness<'_, WordApp>) -> Pos2 {
-    h.state().canvas.viewport.unwrap().center()
+    h.state().canvas.view_rect().unwrap().center()
 }
 
 #[test]
 fn a_finger_drag_scrolls_the_page_and_leaves_the_caret() {
     let mut h = long_document(true);
     let p = page_middle(&h);
-    let (caret_before, offset) = (caret(&h), h.state().canvas.scroll_offset);
+    let (caret_before, offset) = (caret(&h), h.state().canvas.scroll_offset());
     finger(&mut h, TouchPhase::Start, p);
     // Slowly, so it doesn't fling: the page follows the finger 1:1.
     for i in 1..=40 {
         finger(&mut h, TouchPhase::Move, p - egui::vec2(0.0, 5.0 * i as f32));
     }
     h.frame();
-    assert!((h.state().canvas.scroll_offset.y - offset.y - 200.0).abs() < 1.0, "{:?} -> {:?}", offset, h.state().canvas.scroll_offset);
+    assert!((h.state().canvas.scroll_offset().y - offset.y - 200.0).abs() < 1.0, "{:?} -> {:?}", offset, h.state().canvas.scroll_offset());
     lift(&mut h, p - egui::vec2(0.0, 200.0));
     assert_eq!(caret(&h), caret_before, "the caret stays");
     assert!(h.state().session.sel.is_collapsed(), "nothing selected");
@@ -335,13 +346,13 @@ fn a_finger_drag_scrolls_sideways_on_a_page_wider_than_the_window_and_keeps_the_
     h.frame();
     assert!(ime(&h));
     let p = page_middle(&h);
-    let offset = h.state().canvas.scroll_offset;
+    let offset = h.state().canvas.scroll_offset();
     finger(&mut h, TouchPhase::Start, p);
     for i in 1..=20 {
         finger(&mut h, TouchPhase::Move, p - egui::vec2(4.0 * i as f32, 2.0 * i as f32));
     }
     h.frame();
-    let now = h.state().canvas.scroll_offset;
+    let now = h.state().canvas.scroll_offset();
     assert!((now.x - offset.x - 80.0).abs() < 1.0 && (now.y - offset.y - 40.0).abs() < 1.0, "{offset:?} -> {now:?}");
     assert!(wordcraft_ui_egui::keyboard_up(&h.ctx) && ime(&h), "the keyboard stays up while the page scrolls");
     finger(&mut h, TouchPhase::Cancel, p);
@@ -356,18 +367,18 @@ fn a_fling_coasts_on_and_a_new_touch_stops_it() {
         finger(&mut h, TouchPhase::Move, p - egui::vec2(0.0, 30.0 * i as f32));
     }
     finger(&mut h, TouchPhase::End, p - egui::vec2(0.0, 180.0));
-    let lifted = h.state().canvas.scroll_offset.y;
+    let lifted = h.state().canvas.scroll_offset().y;
     for _ in 0..10 {
         h.frame();
     }
-    let coasted = h.state().canvas.scroll_offset.y;
+    let coasted = h.state().canvas.scroll_offset().y;
     assert!(coasted > lifted + 50.0, "the page coasts on after the finger lifts: {lifted} -> {coasted}");
     finger(&mut h, TouchPhase::Start, p);
-    let stopped = h.state().canvas.scroll_offset.y;
+    let stopped = h.state().canvas.scroll_offset().y;
     for _ in 0..10 {
         h.frame();
     }
-    assert!((h.state().canvas.scroll_offset.y - stopped).abs() < 0.5, "a touch stops the fling");
+    assert!((h.state().canvas.scroll_offset().y - stopped).abs() < 0.5, "a touch stops the fling");
     finger(&mut h, TouchPhase::Cancel, p);
 }
 
@@ -467,10 +478,10 @@ fn a_finger_whose_end_was_lost_doesnt_lock_the_page() {
     land_alone(&mut h, 9, LANDING);
     finger_id(&mut h, 9, TouchPhase::Cancel, LANDING);
     assert!(!touches(&h) && !pressed(&h), "nothing of it is left in egui");
-    let before = h.state().canvas.scroll_offset.y;
+    let before = h.state().canvas.scroll_offset().y;
     drag_up(&mut h, 2, p, 100.0);
     h.frame();
-    assert!(h.state().canvas.scroll_offset.y > before + 90.0, "the next drag scrolls");
+    assert!(h.state().canvas.scroll_offset().y > before + 90.0, "the next drag scrolls");
     finger_id(&mut h, 2, TouchPhase::End, p);
     for _ in 0..30 {
         h.frame();
@@ -564,10 +575,10 @@ fn a_pinch_whose_ends_were_lost_leaves_no_touches() {
     land_alone(&mut h, 9, LANDING);
     finger_id(&mut h, 9, TouchPhase::Cancel, LANDING);
     assert!(!touches(&h), "no phantom fingers left");
-    let before = h.state().canvas.scroll_offset.y;
+    let before = h.state().canvas.scroll_offset().y;
     drag_up(&mut h, 3, p, 100.0);
     h.frame();
-    assert!(h.state().canvas.scroll_offset.y > before + 90.0, "one finger scrolls");
+    assert!(h.state().canvas.scroll_offset().y > before + 90.0, "one finger scrolls");
     finger_id(&mut h, 3, TouchPhase::End, p);
 }
 
@@ -585,10 +596,10 @@ fn a_pinch_ends_and_one_finger_scrolls_again() {
     for _ in 0..4 {
         h.frame();
     }
-    let before = h.state().canvas.scroll_offset.y;
+    let before = h.state().canvas.scroll_offset().y;
     drag_up(&mut h, 3, p, 100.0);
     h.frame();
-    assert!(h.state().canvas.scroll_offset.y > before + 90.0, "back to one finger: it scrolls");
+    assert!(h.state().canvas.scroll_offset().y > before + 90.0, "back to one finger: it scrolls");
     finger_id(&mut h, 3, TouchPhase::End, p);
 }
 
@@ -615,10 +626,10 @@ fn a_finger_passing_through_whose_end_was_lost_leaves_the_page_to_scroll() {
     land_alone(&mut h, 9, LANDING);
     finger_id(&mut h, 9, TouchPhase::Cancel, LANDING);
     assert!(!touches(&h) && !pressed(&h), "nothing of it is left in egui");
-    let before = h.state().canvas.scroll_offset.y;
+    let before = h.state().canvas.scroll_offset().y;
     drag_up(&mut h, 2, p, 100.0);
     h.frame();
-    assert!(h.state().canvas.scroll_offset.y > before + 90.0, "the next finger on the page scrolls");
+    assert!(h.state().canvas.scroll_offset().y > before + 90.0, "the next finger on the page scrolls");
     finger_id(&mut h, 2, TouchPhase::End, p);
 }
 
@@ -669,27 +680,27 @@ fn a_swipe_turns_the_page_in_read_mode() {
         h.frame();
     }
     let p = page_middle(&h);
-    let before = h.state().canvas.scroll_offset.x;
+    let before = h.state().canvas.read_column();
     finger(&mut h, TouchPhase::Start, p);
     for i in 1..=8 {
-        finger(&mut h, TouchPhase::Move, p - egui::vec2(10.0 * i as f32, 0.0));
+        finger(&mut h, TouchPhase::Move, p - egui::vec2(25.0 * i as f32, 0.0));
     }
-    lift(&mut h, p - egui::vec2(80.0, 0.0));
+    lift(&mut h, p - egui::vec2(200.0, 0.0));
     for _ in 0..60 {
         h.frame();
     }
-    let after = h.state().canvas.scroll_offset.x;
-    assert!(after > before + 50.0, "a swipe to the left turns to the next page: {before} -> {after}");
+    let after = h.state().canvas.read_column();
+    assert!(after > before, "a swipe to the left turns to the next page: {before} -> {after}");
     // And back.
     finger(&mut h, TouchPhase::Start, p);
     for i in 1..=8 {
-        finger(&mut h, TouchPhase::Move, p + egui::vec2(10.0 * i as f32, 0.0));
+        finger(&mut h, TouchPhase::Move, p + egui::vec2(25.0 * i as f32, 0.0));
     }
-    lift(&mut h, p + egui::vec2(80.0, 0.0));
+    lift(&mut h, p + egui::vec2(200.0, 0.0));
     for _ in 0..60 {
         h.frame();
     }
-    assert!((h.state().canvas.scroll_offset.x - before).abs() < 1.0, "and back");
+    assert_eq!(h.state().canvas.read_column(), before, "and back");
     // A drag that turns into a pinch turns no page.
     finger_id(&mut h, 1, TouchPhase::Start, p);
     for i in 1..=8 {
@@ -701,7 +712,7 @@ fn a_swipe_turns_the_page_in_read_mode() {
     for _ in 0..60 {
         h.frame();
     }
-    assert!((h.state().canvas.scroll_offset.x - before).abs() < 1.0, "a pinch is no swipe");
+    assert_eq!(h.state().canvas.read_column(), before, "a pinch is no swipe");
 }
 
 /// A phone-sized window on a document of `lines` lines, fitted to the page's width as the web
@@ -730,7 +741,7 @@ fn phone(lines: usize) -> egui_kittest::Harness<'static, WordApp> {
 
 /// Two fingers land at `a` and `b` and spread apart; returns the zoom factor it made.
 fn pinch(h: &mut egui_kittest::Harness<'_, WordApp>, a: Pos2, b: Pos2) -> f32 {
-    let before = h.state().canvas.scale;
+    let before = h.state().canvas.zoom() as f32;
     let away = (b - a).normalized() * 6.0;
     finger_id(h, 11, TouchPhase::Start, a);
     finger_id(h, 12, TouchPhase::Start, b);
@@ -745,13 +756,13 @@ fn pinch(h: &mut egui_kittest::Harness<'_, WordApp>, a: Pos2, b: Pos2) -> f32 {
     for _ in 0..4 {
         step(h);
     }
-    h.state().canvas.scale / before
+    h.state().canvas.zoom() as f32 / before
 }
 
 /// On a page, and below the last one (grey canvas), in a fitted one-page document.
 fn page_and_below(h: &egui_kittest::Harness<'_, WordApp>) -> (Pos2, Pos2) {
-    let page = h.state().canvas.page_rects[0];
-    let view = h.state().canvas.viewport.unwrap();
+    let page = h.state().canvas.page_rects().next().unwrap().1;
+    let view = h.state().canvas.view_rect().unwrap();
     let on = egui::pos2(view.center().x, (page.top().max(view.top()) + 120.0).min(view.bottom() - 200.0));
     let below = egui::pos2(view.center().x, (page.bottom() + 40.0).min(view.bottom() - 20.0));
     (on, below)
@@ -762,8 +773,8 @@ fn a_pinch_zooms_a_one_page_document_wherever_the_fingers_land() {
     for (what, order) in [("page, then below it", 0), ("below it, then the page", 1), ("both below it", 2), ("both on the page", 3)] {
         let mut h = phone(12);
         let (on, below) = page_and_below(&h);
-        let page = h.state().canvas.page_rects[0];
-        assert!(h.state().canvas.page_rects.len() == 1 && below.y > page.bottom() && page.contains(on), "{page:?} {on:?} {below:?}");
+        let page = h.state().canvas.page_rects().next().unwrap().1;
+        assert!(h.state().canvas.page_rects().count() == 1 && below.y > page.bottom() && page.contains(on), "{page:?} {on:?} {below:?}");
         let (a, b) = match order {
             0 => (on, below),
             1 => (below, on),
@@ -800,7 +811,7 @@ fn a_pinch_zooms_with_the_keyboard_up_and_down() {
 fn a_finger_on_file_is_files_own() {
     let mut h = long_document(true);
     let p = page_middle(&h);
-    let offset = h.state().canvas.scroll_offset;
+    let offset = h.state().canvas.scroll_offset();
     h.state_mut().run("ui.tab", json!({"tab": "File"})).unwrap();
     for _ in 0..4 {
         h.frame();
@@ -815,7 +826,7 @@ fn a_finger_on_file_is_files_own() {
     for _ in 0..4 {
         h.frame();
     }
-    assert_eq!(h.state().canvas.scroll_offset, offset, "the page behind File didn't scroll");
+    assert_eq!(h.state().canvas.scroll_offset(), offset, "the page behind File didn't scroll");
 }
 
 #[test]
@@ -830,7 +841,7 @@ fn a_fling_stops_when_file_opens() {
     h.state_mut().run("ui.tab", json!({"tab": "File"})).unwrap();
     h.frame();
     h.frame();
-    let at_file = h.state().canvas.scroll_offset;
+    let at_file = h.state().canvas.scroll_offset();
     for _ in 0..10 {
         h.frame();
     }
@@ -838,7 +849,7 @@ fn a_fling_stops_when_file_opens() {
     for _ in 0..4 {
         h.frame();
     }
-    assert!((h.state().canvas.scroll_offset - at_file).length() < 0.5, "no coast left for when the page comes back");
+    assert!((h.state().canvas.scroll_offset() - at_file).length() < 0.5, "no coast left for when the page comes back");
 }
 
 #[test]
@@ -860,7 +871,7 @@ fn a_pen_selects_as_with_a_mouse() {
 #[test]
 fn a_finger_on_the_scroll_bar_drags_it() {
     let mut h = long_document(true);
-    let view = h.state().canvas.viewport.unwrap();
+    let view = h.state().canvas.view_rect().unwrap();
     let bar = egui::pos2(view.right() - 4.0, view.top() + 60.0);
     finger_id(&mut h, 1, TouchPhase::Start, bar);
     assert!(pressed(&h), "the finger reaches the scroll bar as eframe reports it");
@@ -870,7 +881,7 @@ fn a_finger_on_the_scroll_bar_drags_it() {
 #[test]
 fn a_tap_by_the_edges_of_the_view_places_a_caret() {
     let mut h = long_document(true);
-    let view = h.state().canvas.viewport.unwrap();
+    let view = h.state().canvas.view_rect().unwrap();
     let (text, _) = zones(&mut h);
     // The vertical scroll bar's strip is the bar's: the web shell's input leaves it.
     let bar = egui::pos2(view.right() - 4.0, view.center().y);
@@ -923,11 +934,12 @@ fn bold_from_the_mini_toolbar(h: &mut egui_kittest::Harness<'_, WordApp>) -> Vec
         finger(h, TouchPhase::Move, p.lerp(to, i as f32 / 10.0));
     }
     lift(h, to);
-    let bar: [egui::Rect; 2] = h.ctx.data(|d| d.get_temp(wordcraft_ui_egui::mini_toolbar::shown_id())).expect("the mini toolbar shows");
+    // The mini toolbar's Bold lies by the selection, below the ribbon's.
     let bold = {
         use egui_kittest::kittest::Queryable;
-        h.query_all_by_label("Bold").map(|n| n.rect().center()).find(|c| bar[0].contains(*c)).expect("Bold on the mini toolbar")
+        h.query_all_by_label("Bold").map(|n| n.rect().center()).max_by(|a, b| a.y.total_cmp(&b.y)).expect("Bold on the mini toolbar")
     };
+    assert!(wordcraft_ui_egui::mini_toolbar::visible(h.state()), "the mini toolbar shows");
     assert!(!zones(h).0.iter().any(|z| z.contains(bold)) && !wordcraft_ui_egui::tap_opens_keyboard(&h.ctx, bold));
     let mut asked = Vec::new();
     finger_id(h, 7, TouchPhase::Start, bold);
@@ -998,8 +1010,12 @@ fn every_text_field_shown_is_a_text_zone() {
             h.query_all_by_role(Role::TextInput).chain(h.query_all_by_role(Role::MultilineTextInput)).map(|n| n.rect()).collect();
         assert!(!inputs.is_empty(), "{command}: shows text fields");
         for r in inputs {
-            // A field partly under a window it isn't in takes no taps (the window does).
-            if covers.iter().any(|c| c.intersects(r) && !c.contains_rect(r)) {
+            // A field partly under a window it isn't in takes no taps (the window does), nor one behind a
+            // modal dialog's backdrop (as large as the window) outside the dialog.
+            let screen = h.ctx.content_rect();
+            let backdrop = covers.iter().any(|c| c.contains_rect(screen.shrink(1.0)));
+            let windows: Vec<_> = covers.iter().filter(|c| !c.contains_rect(screen.shrink(1.0))).collect();
+            if windows.iter().any(|c| c.intersects(r) && !c.contains_rect(r)) || (backdrop && !windows.iter().any(|c| c.contains_rect(r))) {
                 continue;
             }
             assert!(text.iter().any(|z| z.contains(r.center())), "{command}: the text field at {r:?} is no text zone: {text:?}");

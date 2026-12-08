@@ -19,6 +19,9 @@ use egui::{Event, PointerButton, Pos2, TouchId, TouchPhase, Vec2};
 
 /// How far (points) a finger may move and still tap or long-press (the web shell uses it too).
 pub const SLOP: f32 = 8.0;
+/// How long after a tap, and how close to it, a second one makes a double tap (seconds, points).
+const DOUBLE_TAP_S: f64 = 0.5;
+const DOUBLE_TAP_PT: f32 = 24.0;
 /// Most fingers of a pinch followed.
 const MAX_FINGERS: usize = 10;
 /// Most frames of synthesised input waiting (a tap's release, a long press's clicks).
@@ -73,6 +76,10 @@ pub struct Gestures {
     finger: bool,
     /// The fingers of a pinch egui has touches for, and where they landed.
     pinch: Vec<(TouchId, Pos2)>,
+    /// Where and when the last tap clicked.
+    last_tap: Option<(Pos2, f64)>,
+    /// Read Mode: the sideways swipe of the finger on the columns so far.
+    pub(crate) swipe: Vec2,
 }
 
 impl Default for Gestures {
@@ -87,6 +94,8 @@ impl Default for Gestures {
             clock: 0.0,
             finger: false,
             pinch: Vec::new(),
+            last_tap: None,
+            swipe: Vec2::ZERO,
         }
     }
 }
@@ -210,25 +219,6 @@ impl Gestures {
         }
     }
 
-    /// Appends this frame's finger scroll (`dt` seconds after the last) to `raw` as wheel input in
-    /// points at `at` (the page's centre), which the page view scrolls by as a touchpad's.
-    pub fn wheel(&mut self, raw: &mut egui::RawInput, dt: f32, at: Pos2) {
-        let delta = self.take_scroll(dt);
-        if delta == Vec2::ZERO || !delta.is_finite() {
-            return;
-        }
-        let phase = if self.scrolling() { TouchPhase::Move } else { TouchPhase::End };
-        // The finger's own moves are held back from egui: the wheel goes where the page is.
-        raw.events.push(Event::PointerMoved(at));
-        raw.events.push(Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta,
-            phase,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: egui::Modifiers::NONE,
-        });
-    }
-
     /// A tap the web shell's text input took over the page: a click there, its release next frame.
     pub(crate) fn tap(&mut self, raw: &mut egui::RawInput, at: Pos2) {
         self.click(&mut raw.events, at, PointerButton::Primary);
@@ -237,6 +227,11 @@ impl Gestures {
     /// The page can scroll no farther: stop the fling.
     pub fn hit_edge(&mut self) {
         self.momentum.cancel();
+    }
+
+    /// No finger is on the page, and none is being followed.
+    pub fn idle(&self) -> bool {
+        self.phase == Phase::Idle && self.queue.is_empty()
     }
 
     /// This frame's pointer input stands for a finger (no mouse click).
@@ -380,8 +375,17 @@ impl Gestures {
         self.now_or_later(out, vec![Event::PointerMoved(centre.to_pos2())]);
     }
 
-    /// A press now and its release next frame (the page sees one click per frame).
+    /// A press now and its release next frame (the page sees one click per frame). A tap close to
+    /// the last one, soon after it, lands where that one did: fingers miss by more than a mouse,
+    /// and the page counts a double click only within a few points.
     fn click(&mut self, out: &mut Vec<Event>, at: Pos2, button: PointerButton) {
+        let at = match self.last_tap {
+            Some((last, when)) if button == PointerButton::Primary && self.clock - when <= DOUBLE_TAP_S && last.distance(at) <= DOUBLE_TAP_PT => last,
+            _ => at,
+        };
+        if button == PointerButton::Primary {
+            self.last_tap = Some((at, self.clock));
+        }
         self.now_or_later(out, vec![Event::PointerMoved(at), press(at, button, true)]);
         self.later(vec![press(at, button, false)]);
     }

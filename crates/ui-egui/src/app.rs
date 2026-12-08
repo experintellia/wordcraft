@@ -23,8 +23,8 @@ pub(crate) mod fonts;
 mod frame;
 mod input;
 mod pictures;
-mod touch_input;
 mod prefs;
+mod touch_input;
 
 #[cfg(test)]
 pub(crate) use commands::works_without_document;

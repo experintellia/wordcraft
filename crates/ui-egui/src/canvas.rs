@@ -97,6 +97,9 @@ impl Default for ShownPages {
     }
 }
 
+/// How far in from the canvas's right and bottom edges the scroll bars take a finger (points).
+const SCROLL_BAR_STRIP: f32 = 16.0;
+
 pub struct CanvasState {
     /// The page view's state: zoom, fit, offset and current page. The session's view settings are copied in at the
     /// start of each pass and the zoom the framework changed is written back after it.
@@ -380,6 +383,16 @@ impl CanvasState {
         self.view.zoom
     }
 
+    /// The Read Mode column at the leading edge.
+    pub fn read_column(&self) -> usize {
+        self.reading.column
+    }
+
+    /// How far the view is scrolled (the page view's offset), as a vector.
+    pub fn scroll_offset(&self) -> egui::Vec2 {
+        egui::vec2(self.view.offset.0 as f32, self.view.offset.1 as f32)
+    }
+
     /// The pages on screen in the last pass: page index and screen rectangle.
     pub fn page_rects(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
         self.shown.pages.iter().map(|p| (p.page, p.rect))
@@ -514,12 +527,14 @@ impl Default for CanvasState {
 
 /// Settles the reading size and Web Layout's width from the room, and returns the text anchor to restore after a
 /// Read Mode reflow.
-fn update_viewport(app: &mut WordApp, full: Rect, metrics: &ReadingMetrics, side: f32, ctx: &egui::Context) -> Option<Pos> {
+fn update_viewport(app: &mut WordApp, full: Rect, metrics: &ReadingMetrics, side: f32, ctx: &egui::Context, sizing: bool) -> Option<Pos> {
     let mut reflow_anchor: Option<Pos> = None;
     if app.session.view.read_mode {
         let scale = ReadingView::screen_scale(app.session.view.read_zoom.clamp(0.75, 1.5));
         let (w, h) = reading_size(full.size(), scale, metrics, app.session.view.read_column_width);
-        let changed = (app.session.view.read_width - w).abs() > 0.5 || (app.session.view.read_height - h).abs() > 0.5;
+        // A measuring run lays the body out in another rect than the real run (without the status bar): it reflows
+        // nothing, or each pass would reflow twice and walk the columns back towards the start.
+        let changed = !sizing && ((app.session.view.read_width - w).abs() > 0.5 || (app.session.view.read_height - h).abs() > 0.5);
         let forced = std::mem::take(&mut app.canvas.read_force_reflow);
         if changed || forced {
             reflow_anchor = app.canvas.read_first_visible.clone();
@@ -558,8 +573,8 @@ fn update_viewport(app: &mut WordApp, full: Rect, metrics: &ReadingMetrics, side
 }
 
 /// The layout the pass shows, after the viewport sizes are settled.
-fn prepare_layout(app: &mut WordApp, full: Rect, metrics: &ReadingMetrics, side: f32, ctx: &egui::Context) -> Arc<DocLayout> {
-    let reflow_anchor = update_viewport(app, full, metrics, side, ctx);
+fn prepare_layout(app: &mut WordApp, full: Rect, metrics: &ReadingMetrics, side: f32, ctx: &egui::Context, sizing: bool) -> Arc<DocLayout> {
+    let reflow_anchor = update_viewport(app, full, metrics, side, ctx, sizing);
     let layout = shown_layout(app);
     if let Some(anchor) = reflow_anchor
         && let Some(page) = reading_anchor_page(&layout, &anchor)
@@ -805,6 +820,9 @@ fn show_reading(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: R
     app.canvas.page_keys = source.into_keys();
     app.canvas.reading = state;
     app.canvas.shown = ShownPages { rect: columns, pages: Vec::new(), laid: Vec::new(), view: columns, canvas: Some(out.response.id) };
+    // A finger swipes the columns on a touch screen (`touch_gestures`): no page there takes typing.
+    app.canvas.finger_view = Some(columns);
+    app.canvas.page_shown = true;
     app.canvas.viewed_page = None;
     app.canvas.read_first_visible = reading_page_start(layout, app.canvas.reading.column);
     app.canvas.scroll_to_caret = false;
@@ -825,7 +843,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     let full = ui.available_rect_before_wrap();
     let Some(metrics) = reading_metrics::read(ui) else { return };
     let side = app.canvas.page_side.unwrap_or(0.0);
-    let layout = prepare_layout(app, full, &metrics, side, ui.ctx());
+    let layout = prepare_layout(app, full, &metrics, side, ui.ctx(), ui.is_sizing_pass());
     if app.session.view.read_mode {
         show_reading(app, ui, &layout, full, &metrics);
     } else {
@@ -912,10 +930,15 @@ fn show_pages(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rec
             body_rect = body.rect;
             body_view = Some(body.view);
             // On a touch screen a finger scrolls the page there and a tap on a page types (`touch`).
-            app.canvas.finger_view = Some(body.rect);
+            // The scroll bars' strips along the right edge, and the bottom one while the pages are wider than the
+            // view, are the bars'.
+            let wide = body.pages.iter().any(|p| p.rect.left() < body.rect.left() || p.rect.right() > body.rect.right());
+            let bottom = if wide { SCROLL_BAR_STRIP } else { 0.0 };
+            let finger_view = Rect::from_min_max(body.rect.min, body.rect.max - vec2(SCROLL_BAR_STRIP, bottom));
+            app.canvas.finger_view = Some(finger_view);
             app.canvas.page_shown = true;
             for placed in body.pages {
-                crate::touch::page_zone(ui.ctx(), placed.rect.intersect(body.rect), ui.layer_id());
+                crate::touch::page_zone(ui.ctx(), placed.rect.intersect(finger_view), ui.layer_id());
             }
             // Canvas controls take their presses first, then the tool host runs, then the caret shows over them.
             TextMarks::over(body.pages).areas(&areas).show_at(ui, body.rect);
