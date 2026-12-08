@@ -210,6 +210,30 @@ impl Gestures {
         }
     }
 
+    /// Appends this frame's finger scroll (`dt` seconds after the last) to `raw` as wheel input in
+    /// points at `at` (the page's centre), which the page view scrolls by as a touchpad's.
+    pub fn wheel(&mut self, raw: &mut egui::RawInput, dt: f32, at: Pos2) {
+        let delta = self.take_scroll(dt);
+        if delta == Vec2::ZERO || !delta.is_finite() {
+            return;
+        }
+        let phase = if self.scrolling() { TouchPhase::Move } else { TouchPhase::End };
+        // The finger's own moves are held back from egui: the wheel goes where the page is.
+        raw.events.push(Event::PointerMoved(at));
+        raw.events.push(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+
+    /// A tap the web shell's text input took over the page: a click there, its release next frame.
+    pub(crate) fn tap(&mut self, raw: &mut egui::RawInput, at: Pos2) {
+        self.click(&mut raw.events, at, PointerButton::Primary);
+    }
+
     /// The page can scroll no farther: stop the fling.
     pub fn hit_edge(&mut self) {
         self.momentum.cancel();

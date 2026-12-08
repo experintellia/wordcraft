@@ -12,7 +12,7 @@ const TEXT: &str = "Kilns fire the clay overnight.\nGlazes go on in the morning.
 
 fn harness(touch: bool) -> egui_kittest::Harness<'static, WordApp> {
     let app = WordApp::new(Session::new(wordcraft_doc::Document::from_text(TEXT)), Services::default());
-    let mut h = egui_kittest::Harness::builder().with_step_dt(1.0 / 60.0).with_size(egui::vec2(1200.0, 900.0)).build_ui_state(
+    let mut h = crate::harness::builder().with_step_dt(1.0 / 60.0).with_size(egui::vec2(1200.0, 900.0)).build_ui_state(
         |ui, app: &mut WordApp| {
             let ctx = ui.ctx().clone();
             app.logic(&ctx);
@@ -21,16 +21,36 @@ fn harness(touch: bool) -> egui_kittest::Harness<'static, WordApp> {
         app,
     );
     wordcraft_ui_egui::set_touch_screen(&h.ctx, touch);
-    h.run_steps(6);
+    h.frames(6);
     h
 }
 
-/// A frame, with the input the web shell's `raw_input_hook` adds (as eframe runs it).
+/// A frame as the web shell runs it: the app's touch input first (`WordApp::touch_input`), then
+/// the runtime is handed the app's input (`embed::before_input`), then the pass.
 fn step(h: &mut egui_kittest::Harness<'_, WordApp>) {
+    let ctx = h.ctx.clone();
     let mut raw = std::mem::take(h.input_mut());
-    h.state_mut().raw_input_hook(&mut raw);
+    h.state_mut().touch_input(&ctx, &mut raw);
     *h.input_mut() = raw;
+    craft::ui::shell::embed::before_input(&ctx, |out| h.state_mut().frame_input(out));
     h.step();
+}
+
+/// Frames as the web shell runs them ([`step`]).
+trait Frames {
+    fn frame(&mut self);
+    fn frames(&mut self, n: usize);
+}
+
+impl Frames for egui_kittest::Harness<'_, WordApp> {
+    fn frame(&mut self) {
+        step(self);
+    }
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            step(self);
+        }
+    }
 }
 
 fn ime(h: &egui_kittest::Harness<'_, WordApp>) -> bool {
@@ -47,17 +67,17 @@ fn zones(h: &mut egui_kittest::Harness<'_, WordApp>) -> (Vec<egui::Rect>, Vec<eg
             ui.ctx().data_mut(|d| d.insert_temp(id, zones));
         }),
     );
-    h.step();
+    h.frame();
     h.ctx.data(|d| d.get_temp(id)).unwrap_or_default()
 }
 
 /// The screen point of the end of the document's text, with the caret left at the start.
 fn end_of_text(h: &mut egui_kittest::Harness<'_, WordApp>) -> Pos2 {
     h.state_mut().run("caret.docEnd", json!({})).unwrap();
-    h.step();
+    h.frame();
     let (p, height) = canvas::caret_screen(h.state_mut()).unwrap();
     h.state_mut().run("caret.docStart", json!({})).unwrap();
-    h.step();
+    h.frame();
     p + egui::vec2(-2.0, height / 2.0)
 }
 
@@ -78,10 +98,10 @@ fn a_tap_on_the_page_places_the_caret_with_the_keyboard_up() {
     // The input over the page took the tap (and the focus): the shell reports it.
     assert!(wordcraft_ui_egui::tap_text_zone(&h.ctx, p).is_some());
     assert!(wordcraft_ui_egui::keyboard_up(&h.ctx));
-    step(&mut h);
+    h.frame();
     assert!(ime(&h), "the page asks for the keyboard from the frame after the tap");
     for _ in 0..3 {
-        step(&mut h);
+        h.frame();
         assert!(ime(&h));
     }
     assert_ne!(caret(&h), start, "the caret moved to where the page was tapped");
@@ -90,7 +110,7 @@ fn a_tap_on_the_page_places_the_caret_with_the_keyboard_up() {
 
     // Typing goes into the page.
     h.event(egui::Event::Text("!".into()));
-    h.run_steps(2);
+    h.frames(2);
     assert!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body).ends_with("noon.!"));
 
     // The keyboard went down: the page takes a tap again, and asks for no keyboard.
@@ -104,18 +124,18 @@ fn a_tap_on_the_page_places_the_caret_with_the_keyboard_up() {
 fn a_tap_on_a_text_field_focuses_it_with_the_keyboard_up() {
     let mut h = harness(true);
     h.state_mut().run("view.navigationPane", json!({"value": true})).unwrap();
-    h.run_steps(3);
+    h.frames(3);
     let (text, pages) = zones(&mut h);
     let fields: Vec<_> = text.into_iter().filter(|z| !pages.contains(z)).collect();
     assert!(!fields.is_empty(), "the Navigation pane's search box takes a tap");
     let field = fields[0];
     assert_eq!(wordcraft_ui_egui::tap_text_zone(&h.ctx, field.center()), Some(field));
-    h.step();
+    h.frame();
     let focused = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).map(|r| r.interact_rect);
     assert_eq!(focused, Some(field), "the field tapped has the keyboard");
     assert!(ime(&h));
     h.event(egui::Event::Text("clay".into()));
-    h.run_steps(2);
+    h.frames(2);
     assert_eq!(caret(&h).off, 0, "typing went into the field, not the page");
     assert!(!h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body).contains("clayKilns"));
 }
@@ -139,7 +159,7 @@ fn assert_around(pieces: &[egui::Rect], covers: &[egui::Rect]) {
 fn a_dialog_over_the_page_cuts_a_hole_in_the_text_input() {
     let mut h = harness(true);
     h.state_mut().run("format.fontDialog", json!({})).unwrap();
-    h.run_steps(3);
+    h.frames(3);
     assert!(h.state().dialog.is_some());
     let (text, whole) = zones(&mut h);
     let covers = floating(&h);
@@ -174,7 +194,7 @@ fn a_tap_that_reaches_the_canvas_on_a_page_opens_the_keyboard() {
     let p = end_of_text(&mut h);
     // The keyboard (a hardware one) is up: the input follows the caret, taps reach the canvas.
     wordcraft_ui_egui::set_keyboard_up(&h.ctx, true);
-    h.run_steps(2);
+    h.frames(2);
     assert!(zones(&mut h).0.is_empty());
     assert!(wordcraft_ui_egui::tap_opens_keyboard(&h.ctx, p), "a page under the tap");
     let ribbon = egui::pos2(p.x, 40.0);
@@ -193,12 +213,12 @@ fn a_hardware_key_on_the_page_takes_the_platform_text_input() {
         repeat: false,
         modifiers: egui::Modifiers::NONE,
     });
-    step(&mut h);
+    h.frame();
     assert!(wordcraft_ui_egui::keyboard_up(&h.ctx));
-    step(&mut h);
+    h.frame();
     assert!(ime(&h), "IME from the first key on, so dead keys and input methods compose");
     h.event(egui::Event::Ime(egui::ImeEvent::Commit("é".into())));
-    h.run_steps(2);
+    h.frames(2);
     assert!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body).starts_with("é"));
 }
 
@@ -210,15 +230,15 @@ fn a_mouse_click_on_the_page_takes_the_platform_text_input_a_finger_tap_does_not
     let touch = |phase| egui::Event::Touch { device_id: egui::TouchDeviceId(0), id: TouchId(7), phase, pos: p, force: None };
     // A finger as eframe reports it: its `pointerup` runs a frame before its `touchend`.
     h.input_mut().events.extend([egui::Event::PointerMoved(p), button(true), touch(TouchPhase::Start)]);
-    step(&mut h);
+    h.frame();
     h.input_mut().events.push(button(false));
-    step(&mut h);
+    h.frame();
     h.input_mut().events.extend([egui::Event::PointerGone, touch(TouchPhase::End)]);
-    step(&mut h);
+    h.frame();
     assert!(!wordcraft_ui_egui::keyboard_up(&h.ctx), "a finger on the canvas brings no keyboard");
     assert!(!ime(&h));
     // A mouse click (iPad trackpad: the input takes no pointer events then).
-    h.run_steps(30);
+    h.frames(30);
     h.input_mut().events.extend([
         egui::Event::PointerMoved(p + egui::vec2(-20.0, 0.0)),
         egui::Event::PointerButton {
@@ -228,16 +248,16 @@ fn a_mouse_click_on_the_page_takes_the_platform_text_input_a_finger_tap_does_not
             modifiers: egui::Modifiers::NONE,
         },
     ]);
-    step(&mut h);
+    h.frame();
     h.input_mut().events.push(egui::Event::PointerButton {
         pos: p + egui::vec2(-20.0, 0.0),
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: egui::Modifiers::NONE,
     });
-    step(&mut h);
+    h.frame();
     assert!(wordcraft_ui_egui::keyboard_up(&h.ctx));
-    step(&mut h);
+    h.frame();
     assert!(ime(&h), "a keyboard is likely there: the page asks for IME");
 }
 
@@ -267,7 +287,7 @@ fn lift(h: &mut egui_kittest::Harness<'_, WordApp>, p: Pos2) {
 fn long_document(touch: bool) -> egui_kittest::Harness<'static, WordApp> {
     let text = (1..=300).map(|i| format!("Line {i} of the glaze notes.")).collect::<Vec<_>>().join("\n");
     let app = WordApp::new(Session::new(wordcraft_doc::Document::from_text(&text)), Services::default());
-    let mut h = egui_kittest::Harness::builder().with_step_dt(1.0 / 60.0).with_size(egui::vec2(1200.0, 900.0)).build_ui_state(
+    let mut h = crate::harness::builder().with_step_dt(1.0 / 60.0).with_size(egui::vec2(1200.0, 900.0)).build_ui_state(
         |ui, app: &mut WordApp| {
             let ctx = ui.ctx().clone();
             app.logic(&ctx);
@@ -277,7 +297,7 @@ fn long_document(touch: bool) -> egui_kittest::Harness<'static, WordApp> {
     );
     wordcraft_ui_egui::set_touch_screen(&h.ctx, touch);
     for _ in 0..6 {
-        step(&mut h);
+        h.frame();
     }
     h
 }
@@ -296,7 +316,7 @@ fn a_finger_drag_scrolls_the_page_and_leaves_the_caret() {
     for i in 1..=40 {
         finger(&mut h, TouchPhase::Move, p - egui::vec2(0.0, 5.0 * i as f32));
     }
-    step(&mut h);
+    h.frame();
     assert!((h.state().canvas.scroll_offset.y - offset.y - 200.0).abs() < 1.0, "{:?} -> {:?}", offset, h.state().canvas.scroll_offset);
     lift(&mut h, p - egui::vec2(0.0, 200.0));
     assert_eq!(caret(&h), caret_before, "the caret stays");
@@ -309,10 +329,10 @@ fn a_finger_drag_scrolls_sideways_on_a_page_wider_than_the_window_and_keeps_the_
     let mut h = long_document(true);
     h.state_mut().run("view.zoom", json!({"value": 300})).unwrap();
     for _ in 0..4 {
-        step(&mut h);
+        h.frame();
     }
     wordcraft_ui_egui::set_keyboard_up(&h.ctx, true);
-    step(&mut h);
+    h.frame();
     assert!(ime(&h));
     let p = page_middle(&h);
     let offset = h.state().canvas.scroll_offset;
@@ -320,7 +340,7 @@ fn a_finger_drag_scrolls_sideways_on_a_page_wider_than_the_window_and_keeps_the_
     for i in 1..=20 {
         finger(&mut h, TouchPhase::Move, p - egui::vec2(4.0 * i as f32, 2.0 * i as f32));
     }
-    step(&mut h);
+    h.frame();
     let now = h.state().canvas.scroll_offset;
     assert!((now.x - offset.x - 80.0).abs() < 1.0 && (now.y - offset.y - 40.0).abs() < 1.0, "{offset:?} -> {now:?}");
     assert!(wordcraft_ui_egui::keyboard_up(&h.ctx) && ime(&h), "the keyboard stays up while the page scrolls");
@@ -338,14 +358,14 @@ fn a_fling_coasts_on_and_a_new_touch_stops_it() {
     finger(&mut h, TouchPhase::End, p - egui::vec2(0.0, 180.0));
     let lifted = h.state().canvas.scroll_offset.y;
     for _ in 0..10 {
-        step(&mut h);
+        h.frame();
     }
     let coasted = h.state().canvas.scroll_offset.y;
     assert!(coasted > lifted + 50.0, "the page coasts on after the finger lifts: {lifted} -> {coasted}");
     finger(&mut h, TouchPhase::Start, p);
     let stopped = h.state().canvas.scroll_offset.y;
     for _ in 0..10 {
-        step(&mut h);
+        h.frame();
     }
     assert!((h.state().canvas.scroll_offset.y - stopped).abs() < 0.5, "a touch stops the fling");
     finger(&mut h, TouchPhase::Cancel, p);
@@ -357,7 +377,7 @@ fn a_finger_tap_on_the_page_places_the_caret() {
     let p = end_of_text(&mut h);
     let start = caret(&h);
     finger(&mut h, TouchPhase::Start, p);
-    step(&mut h);
+    h.frame();
     assert_eq!(caret(&h), start, "not on the press: it may turn into a scroll");
     lift(&mut h, p);
     assert_eq!(caret(&h).path, wordcraft_doc::Path(vec![2]), "the tap placed the caret");
@@ -373,7 +393,7 @@ fn a_tap_the_text_input_takes_leaves_the_caret_to_it() {
     finger(&mut h, TouchPhase::Start, p);
     finger(&mut h, TouchPhase::Cancel, p);
     for _ in 0..4 {
-        step(&mut h);
+        h.frame();
     }
     assert_eq!(caret(&h), start);
 }
@@ -412,13 +432,13 @@ fn a_mouse_drag_still_selects_on_desktops() {
     let from = canvas::caret_screen(h.state_mut()).unwrap().0 + egui::vec2(2.0, 4.0);
     let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
     h.input_mut().events.extend([egui::Event::PointerMoved(from), button(from, true)]);
-    step(&mut h);
+    h.frame();
     for i in 1..=8 {
         h.input_mut().events.push(egui::Event::PointerMoved(from.lerp(to, i as f32 / 8.0)));
-        step(&mut h);
+        h.frame();
     }
     h.input_mut().events.push(button(to, false));
-    step(&mut h);
+    h.frame();
     assert!(!h.state().session.sel.is_collapsed(), "the drag selected text");
 }
 
@@ -449,22 +469,22 @@ fn a_finger_whose_end_was_lost_doesnt_lock_the_page() {
     assert!(!touches(&h) && !pressed(&h), "nothing of it is left in egui");
     let before = h.state().canvas.scroll_offset.y;
     drag_up(&mut h, 2, p, 100.0);
-    step(&mut h);
+    h.frame();
     assert!(h.state().canvas.scroll_offset.y > before + 90.0, "the next drag scrolls");
     finger_id(&mut h, 2, TouchPhase::End, p);
     for _ in 0..30 {
-        step(&mut h);
+        h.frame();
     }
     // And a mouse click reaches the page.
     h.state_mut().run("caret.docStart", json!({})).unwrap();
-    step(&mut h);
+    h.frame();
     let start = caret(&h);
     let click = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
     let at = p + egui::vec2(0.0, 30.0);
     h.input_mut().events.extend([egui::Event::PointerMoved(at), click(at, true)]);
-    step(&mut h);
+    h.frame();
     h.input_mut().events.push(click(at, false));
-    step(&mut h);
+    h.frame();
     assert_ne!(caret(&h), start, "the mouse click placed the caret");
 }
 
@@ -497,7 +517,7 @@ fn a_long_press_is_a_pointer_press_for_egui_not_a_touch() {
     // Its end lost, and a finger landing alone later drops it.
     land_alone(&mut h, 9, LANDING);
     finger_id(&mut h, 9, TouchPhase::Cancel, LANDING);
-    step(&mut h);
+    h.frame();
     assert!(!touches(&h) && !pressed(&h));
 }
 
@@ -511,7 +531,7 @@ fn a_finger_landing_right_after_a_tap_leaves_no_button_pressed() {
     land_alone(&mut h, 9, LANDING);
     finger_id(&mut h, 9, TouchPhase::Cancel, LANDING);
     for _ in 0..3 {
-        step(&mut h);
+        h.frame();
     }
     assert!(!pressed(&h), "the release still reached egui");
     assert_eq!(caret(&h).path, wordcraft_doc::Path(vec![2]), "and the tap placed the caret");
@@ -523,12 +543,12 @@ fn a_finger_landing_right_after_a_long_press_leaves_no_button_pressed() {
     let p = canvas::caret_screen(h.state_mut()).unwrap().0 + egui::vec2(12.0, 6.0);
     long_press(&mut h, p);
     finger(&mut h, TouchPhase::End, p);
-    step(&mut h);
+    h.frame();
     // The menu's secondary click is still queued when a finger lands alone.
     land_alone(&mut h, 9, LANDING);
     finger_id(&mut h, 9, TouchPhase::Cancel, LANDING);
     for _ in 0..3 {
-        step(&mut h);
+        h.frame();
     }
     assert!(!pressed(&h) && !touches(&h));
 }
@@ -546,7 +566,7 @@ fn a_pinch_whose_ends_were_lost_leaves_no_touches() {
     assert!(!touches(&h), "no phantom fingers left");
     let before = h.state().canvas.scroll_offset.y;
     drag_up(&mut h, 3, p, 100.0);
-    step(&mut h);
+    h.frame();
     assert!(h.state().canvas.scroll_offset.y > before + 90.0, "one finger scrolls");
     finger_id(&mut h, 3, TouchPhase::End, p);
 }
@@ -563,11 +583,11 @@ fn a_pinch_ends_and_one_finger_scrolls_again() {
     finger_id(&mut h, 2, TouchPhase::End, p + egui::vec2(150.0, 0.0));
     finger_id(&mut h, 1, TouchPhase::End, p);
     for _ in 0..4 {
-        step(&mut h);
+        h.frame();
     }
     let before = h.state().canvas.scroll_offset.y;
     drag_up(&mut h, 3, p, 100.0);
-    step(&mut h);
+    h.frame();
     assert!(h.state().canvas.scroll_offset.y > before + 90.0, "back to one finger: it scrolls");
     finger_id(&mut h, 3, TouchPhase::End, p);
 }
@@ -581,7 +601,7 @@ fn a_finger_on_the_ribbon_passes_through() {
     };
     finger(&mut h, TouchPhase::Start, tab);
     finger(&mut h, TouchPhase::End, tab);
-    step(&mut h);
+    h.frame();
     assert_eq!(h.state().ui.tab, "Layout", "the ribbon tab took the tap");
 }
 
@@ -597,7 +617,7 @@ fn a_finger_passing_through_whose_end_was_lost_leaves_the_page_to_scroll() {
     assert!(!touches(&h) && !pressed(&h), "nothing of it is left in egui");
     let before = h.state().canvas.scroll_offset.y;
     drag_up(&mut h, 2, p, 100.0);
-    step(&mut h);
+    h.frame();
     assert!(h.state().canvas.scroll_offset.y > before + 90.0, "the next finger on the page scrolls");
     finger_id(&mut h, 2, TouchPhase::End, p);
 }
@@ -610,7 +630,7 @@ fn a_cancelled_long_press_opens_no_menu() {
     assert!(wordcraft_ui_egui::touch_gestures::long_pressed(&h.ctx));
     finger(&mut h, TouchPhase::Cancel, p);
     for _ in 0..4 {
-        step(&mut h);
+        h.frame();
     }
     assert!(!h.state().canvas.context_menu_open);
     assert_eq!(h.state().session.selected_text().trim(), "Kilns", "the word stays selected");
@@ -630,12 +650,12 @@ fn a_double_tap_with_the_keyboard_down_selects_the_word() {
     // canvas, a few frames later and a little off.
     assert!(wordcraft_ui_egui::tap_text_zone(&h.ctx, p).is_some());
     for _ in 0..3 {
-        step(&mut h);
+        h.frame();
     }
     let q = p + egui::vec2(6.0, 4.0);
     finger(&mut h, TouchPhase::Start, q);
     for _ in 0..8 {
-        step(&mut h);
+        h.frame();
     }
     lift(&mut h, q);
     assert_eq!(h.state().session.selected_text().trim(), "fire", "the double tap selected the word");
@@ -646,7 +666,7 @@ fn a_swipe_turns_the_page_in_read_mode() {
     let mut h = long_document(true);
     h.state_mut().run("view.readMode", json!({})).unwrap();
     for _ in 0..30 {
-        step(&mut h);
+        h.frame();
     }
     let p = page_middle(&h);
     let before = h.state().canvas.scroll_offset.x;
@@ -656,7 +676,7 @@ fn a_swipe_turns_the_page_in_read_mode() {
     }
     lift(&mut h, p - egui::vec2(80.0, 0.0));
     for _ in 0..60 {
-        step(&mut h);
+        h.frame();
     }
     let after = h.state().canvas.scroll_offset.x;
     assert!(after > before + 50.0, "a swipe to the left turns to the next page: {before} -> {after}");
@@ -667,7 +687,7 @@ fn a_swipe_turns_the_page_in_read_mode() {
     }
     lift(&mut h, p + egui::vec2(80.0, 0.0));
     for _ in 0..60 {
-        step(&mut h);
+        h.frame();
     }
     assert!((h.state().canvas.scroll_offset.x - before).abs() < 1.0, "and back");
     // A drag that turns into a pinch turns no page.
@@ -679,7 +699,7 @@ fn a_swipe_turns_the_page_in_read_mode() {
     finger_id(&mut h, 2, TouchPhase::End, p + egui::vec2(60.0, 40.0));
     finger_id(&mut h, 1, TouchPhase::End, p - egui::vec2(80.0, 0.0));
     for _ in 0..60 {
-        step(&mut h);
+        h.frame();
     }
     assert!((h.state().canvas.scroll_offset.x - before).abs() < 1.0, "a pinch is no swipe");
 }
@@ -689,7 +709,7 @@ fn a_swipe_turns_the_page_in_read_mode() {
 fn phone(lines: usize) -> egui_kittest::Harness<'static, WordApp> {
     let text = (1..=lines).map(|i| format!("Line {i} of the glaze notes.")).collect::<Vec<_>>().join("\n");
     let app = WordApp::new(Session::new(wordcraft_doc::Document::from_text(&text)), Services::default());
-    let mut h = egui_kittest::Harness::builder().with_step_dt(1.0 / 60.0).with_size(egui::vec2(390.0, 844.0)).build_ui_state(
+    let mut h = crate::harness::builder().with_step_dt(1.0 / 60.0).with_size(egui::vec2(390.0, 844.0)).build_ui_state(
         |ui, app: &mut WordApp| {
             let ctx = ui.ctx().clone();
             app.logic(&ctx);
@@ -699,11 +719,11 @@ fn phone(lines: usize) -> egui_kittest::Harness<'static, WordApp> {
     );
     wordcraft_ui_egui::set_touch_screen(&h.ctx, true);
     for _ in 0..6 {
-        step(&mut h);
+        h.frame();
     }
     h.state_mut().run("view.pageWidth", json!({})).unwrap();
     for _ in 0..6 {
-        step(&mut h);
+        h.frame();
     }
     h
 }
@@ -768,7 +788,7 @@ fn a_pinch_zooms_with_the_keyboard_up_and_down() {
     for up in [false, true] {
         let mut h = phone(12);
         wordcraft_ui_egui::set_keyboard_up(&h.ctx, up);
-        step(&mut h);
+        h.frame();
         let (on, below) = page_and_below(&h);
         let zoom = pinch(&mut h, on, below);
         assert!(zoom > 1.2, "keyboard up: {up}: the pinch zoomed {zoom}");
@@ -783,7 +803,7 @@ fn a_finger_on_file_is_files_own() {
     let offset = h.state().canvas.scroll_offset;
     h.state_mut().run("ui.tab", json!({"tab": "File"})).unwrap();
     for _ in 0..4 {
-        step(&mut h);
+        h.frame();
     }
     finger_id(&mut h, 1, TouchPhase::Start, p);
     assert!(pressed(&h), "egui gets the finger as eframe reports it (File's lists drag-scroll by themselves)");
@@ -793,7 +813,7 @@ fn a_finger_on_file_is_files_own() {
     finger_id(&mut h, 1, TouchPhase::End, p - egui::vec2(0.0, 100.0));
     h.state_mut().run("ui.tab", json!({"tab": "Home"})).unwrap();
     for _ in 0..4 {
-        step(&mut h);
+        h.frame();
     }
     assert_eq!(h.state().canvas.scroll_offset, offset, "the page behind File didn't scroll");
 }
@@ -808,15 +828,15 @@ fn a_fling_stops_when_file_opens() {
     }
     finger(&mut h, TouchPhase::End, p - egui::vec2(0.0, 180.0));
     h.state_mut().run("ui.tab", json!({"tab": "File"})).unwrap();
-    step(&mut h);
-    step(&mut h);
+    h.frame();
+    h.frame();
     let at_file = h.state().canvas.scroll_offset;
     for _ in 0..10 {
-        step(&mut h);
+        h.frame();
     }
     h.state_mut().run("ui.tab", json!({"tab": "Home"})).unwrap();
     for _ in 0..4 {
-        step(&mut h);
+        h.frame();
     }
     assert!((h.state().canvas.scroll_offset - at_file).length() < 0.5, "no coast left for when the page comes back");
 }
@@ -833,7 +853,7 @@ fn a_pen_selects_as_with_a_mouse() {
         finger_id(&mut h, 4, TouchPhase::Move, from.lerp(to, i as f32 / 8.0));
     }
     finger_id(&mut h, 4, TouchPhase::End, to);
-    step(&mut h);
+    h.frame();
     assert!(!h.state().session.sel.is_collapsed(), "the pen selected text");
 }
 
@@ -862,7 +882,7 @@ fn a_tap_by_the_edges_of_the_view_places_a_caret() {
     finger(&mut h, TouchPhase::Cancel, bottom);
     assert!(wordcraft_ui_egui::tap_text_zone(&h.ctx, bottom).is_some());
     for _ in 0..4 {
-        step(&mut h);
+        h.frame();
     }
     assert!(h.state().session.sel.is_collapsed(), "one click: a caret, not a word");
 }
@@ -876,7 +896,7 @@ fn a_finger_passing_through_lifted_in_the_frame_a_page_finger_lands_releases_the
     assert!(pressed(&h));
     h.input_mut().events.extend(wordcraft_ui_egui::finger_events(TouchPhase::End, TouchId(1), ribbon));
     h.input_mut().events.extend(wordcraft_ui_egui::finger_events(TouchPhase::Start, TouchId(2), p));
-    step(&mut h);
+    h.frame();
     assert!(!pressed(&h), "the ribbon finger's release reached egui");
     finger_id(&mut h, 2, TouchPhase::Cancel, p);
 }
@@ -888,7 +908,7 @@ fn desktops_are_unchanged() {
     let (text, pages) = zones(&mut h);
     assert!(text.is_empty() && pages.is_empty(), "no text zones without a touch screen");
     h.state_mut().run("view.navigationPane", json!({"value": true})).unwrap();
-    h.run_steps(3);
+    h.frames(3);
     assert!(zones(&mut h).0.is_empty());
 }
 
@@ -926,7 +946,7 @@ fn bold_from_the_mini_toolbar(h: &mut egui_kittest::Harness<'_, WordApp>) -> Vec
 fn a_mini_toolbar_button_keeps_the_keyboard_up_while_it_is_up() {
     let mut h = harness(true);
     wordcraft_ui_egui::set_keyboard_up(&h.ctx, true);
-    step(&mut h);
+    h.frame();
     let asked = bold_from_the_mini_toolbar(&mut h);
     assert!(asked.iter().all(|a| *a), "no frame without the keyboard (eframe would put it down): {asked:?}");
     assert!(wordcraft_ui_egui::keyboard_up(&h.ctx));
@@ -946,7 +966,7 @@ fn a_mini_toolbar_button_brings_no_keyboard_up_while_it_is_down() {
 fn a_ribbon_button_keeps_the_keyboard_up_while_it_is_up() {
     let mut h = harness(true);
     wordcraft_ui_egui::set_keyboard_up(&h.ctx, true);
-    step(&mut h);
+    h.frame();
     let italic = {
         use egui_kittest::kittest::Queryable;
         h.query_all_by_label("Italic").map(|n| n.rect().center()).find(|c| c.y < 200.0).expect("Italic on the ribbon")
@@ -956,7 +976,33 @@ fn a_ribbon_button_keeps_the_keyboard_up_while_it_is_up() {
     finger_id(&mut h, 8, TouchPhase::End, italic);
     for _ in 0..6 {
         asked.push(ime(&h));
-        step(&mut h);
+        h.frame();
     }
     assert!(asked.iter().all(|a| *a), "{asked:?}");
+}
+
+/// Fork 1ddb1e5b4 and its follow-ups: every text field a dialog or pane draws, whatever widget
+/// library drew it, is a text zone, so a tap on it opens the on-screen keyboard on iOS. Checked
+/// against the accessibility tree's text inputs, which the widgets publish for themselves.
+#[test]
+fn every_text_field_shown_is_a_text_zone() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable as _;
+    for (command, params) in [("format.fontDialog", json!({})), ("view.navigationPane", json!({"value": true}))] {
+        let mut h = harness(true);
+        h.state_mut().run(command, params).unwrap();
+        h.frames(3);
+        let (text, _) = zones(&mut h);
+        let covers = floating(&h);
+        let inputs: Vec<egui::Rect> =
+            h.query_all_by_role(Role::TextInput).chain(h.query_all_by_role(Role::MultilineTextInput)).map(|n| n.rect()).collect();
+        assert!(!inputs.is_empty(), "{command}: shows text fields");
+        for r in inputs {
+            // A field partly under a window it isn't in takes no taps (the window does).
+            if covers.iter().any(|c| c.intersects(r) && !c.contains_rect(r)) {
+                continue;
+            }
+            assert!(text.iter().any(|z| z.contains(r.center())), "{command}: the text field at {r:?} is no text zone: {text:?}");
+        }
+    }
 }

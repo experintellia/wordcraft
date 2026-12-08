@@ -95,21 +95,36 @@ pub(crate) enum Tap {
     Field(egui::Id),
 }
 
-/// Starts a frame: drops the last frame's zones (this frame publishes its own) and takes the tap
-/// waiting for it.
-pub(crate) fn begin_pass(ctx: &egui::Context) -> Option<Tap> {
-    ctx.data_mut(|d| {
-        d.remove::<Vec<Zone>>(egui::Id::unique(ZONES));
-        d.remove_temp::<Option<Tap>>(egui::Id::unique(TAPPED)).flatten()
-    })
+/// Starts a frame: drops the last frame's zones (this frame publishes its own).
+pub(crate) fn begin_pass(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Vec<Zone>>(egui::Id::unique(ZONES)));
 }
 
-/// Publishes a text field's response as one of the [`text_zones`].
-pub(crate) fn text_zone(resp: egui::Response) -> egui::Response {
-    if resp.enabled() && touch_screen(&resp.ctx) {
-        add_zone(&resp.ctx, Zone { rect: resp.interact_rect, id: resp.id, layer: resp.layer_id, page: false, whole: true });
+/// Takes the tap [`tap_text_zone`] left for this frame.
+pub(crate) fn take_tap(ctx: &egui::Context) -> Option<Tap> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Tap>>(egui::Id::unique(TAPPED)).flatten())
+}
+
+/// Publishes every enabled, visible text field drawn this pass as one of the [`text_zones`]: the
+/// fields egui marked as text edits among the focus candidates (`Memory::mark_text_candidate`),
+/// whichever widget library drew them. `page`: the page's viewport, whose own editor is a page zone
+/// instead. Runs at the end of the pass, once every field is drawn.
+pub(crate) fn zone_text_fields(ctx: &egui::Context, page: Option<egui::Rect>) {
+    if !touch_screen(ctx) {
+        return;
     }
-    resp
+    let ids: Vec<egui::Id> = ctx.memory(|m| m.focus_candidates().iter().filter(|c| c.text).map(|c| c.id).collect());
+    let fields: Vec<Zone> = ctx.viewport(|v| {
+        ids.iter()
+            .filter_map(|id| v.this_pass.widgets.get(*id))
+            .filter(|w| w.enabled && w.visible)
+            .filter(|w| !(w.layer_id == egui::LayerId::background() && page.is_some_and(|p| p.contains_rect(w.interact_rect))))
+            .map(|w| Zone { rect: w.interact_rect, id: w.id, layer: w.layer_id, page: false, whole: true })
+            .collect()
+    });
+    for zone in fields {
+        add_zone(ctx, zone);
+    }
 }
 
 /// Publishes the visible part of a page (in `layer`) as one of the [`text_zones`].

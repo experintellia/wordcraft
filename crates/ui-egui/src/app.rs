@@ -23,6 +23,7 @@ pub(crate) mod fonts;
 mod frame;
 mod input;
 mod pictures;
+mod touch_input;
 mod prefs;
 
 #[cfg(test)]
@@ -470,6 +471,7 @@ impl WordApp {
         let moved = |app: &WordApp| app.windows.shown() != window;
         let t0 = monotonic_ms();
         let ctx = ui.ctx().clone();
+        self.touch_begin_pass(&ctx);
         self.escape_free = self.dialog_host.is_empty()
             && !self.ui.backstage
             && !self.keytips_active
@@ -493,6 +495,7 @@ impl WordApp {
             // Typing and formatting land here, after `logic` has reported.
             self.report_dirty();
         }
+        self.touch_end_pass(&ctx);
         // The synthetic step this frame took is done even when drawing ended early.
         self.control_ui(&ctx);
     }

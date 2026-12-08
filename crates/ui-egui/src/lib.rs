@@ -120,7 +120,6 @@ pub(crate) use app::works_without_document;
 // PLAN: assumed shell-w13 leaves `HostSaveFn` and `Inbox` out of `services` (sh.A14 removes `host_save` and `inbox`).
 pub use app::fonts::ui_fonts;
 pub use services::Services;
-pub(crate) use touch::text_zone;
 pub use touch::{
     finger_events, keyboard_up, page_zones, set_keyboard_up, set_touch_screen, tap_opens_keyboard, tap_text_zone, text_zones, touch_screen,
 };

@@ -105,6 +105,11 @@ pub struct CanvasState {
     pub(crate) reading: ReadingState,
     /// What the last pass showed.
     pub(crate) shown: ShownPages,
+    /// The page's viewport on screen in the last pass that drew the page, where a finger scrolls the page on a touch
+    /// screen (`touch_gestures`).
+    pub(crate) finger_view: Option<Rect>,
+    /// The drawn window's pass drew the page (not File, nor the Start screen).
+    pub(crate) page_shown: bool,
     /// The page's request for the keyboard has not been taken yet (a window's page starts with it set: production's
     /// `want_focus` started on). Kept until a real run takes it, because a measuring run moves no focus
     /// (`focus::request` is `false` there).
@@ -429,6 +434,8 @@ impl Default for CanvasState {
             view: PageViewState::default(),
             reading: ReadingState::default(),
             shown: ShownPages::default(),
+            finger_view: None,
+            page_shown: false,
             focus_pending: true,
             focus_after_pass: None,
             settled_pages: Vec::new(),
@@ -904,6 +911,12 @@ fn show_pages(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rec
         .show(ui, |ui, body| {
             body_rect = body.rect;
             body_view = Some(body.view);
+            // On a touch screen a finger scrolls the page there and a tap on a page types (`touch`).
+            app.canvas.finger_view = Some(body.rect);
+            app.canvas.page_shown = true;
+            for placed in body.pages {
+                crate::touch::page_zone(ui.ctx(), placed.rect.intersect(body.rect), ui.layer_id());
+            }
             // Canvas controls take their presses first, then the tool host runs, then the caret shows over them.
             TextMarks::over(body.pages).areas(&areas).show_at(ui, body.rect);
             gridlines::show(app, ui, layout, body);
