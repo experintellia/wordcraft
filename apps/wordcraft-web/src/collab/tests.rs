@@ -861,3 +861,40 @@ fn quick_parts_travel_with_the_document() {
     same_doc(&a.0, &b.0);
     assert_eq!(b.0.doc.glossary.len(), 1);
 }
+
+/// Every field a document saves travels in a patch (`patch::fields!`, blocks, parts and pictures):
+/// a field upstream adds to the saved document fails here until a patch carries it.
+#[test]
+fn every_saved_field_travels() {
+    let mut doc = Document::from_text("Kilns");
+    doc.fit_state = Some(Default::default());
+    let saved = serde_json::to_value(&doc).unwrap_or_default();
+    let keys: Vec<String> = saved.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    assert!(!keys.is_empty());
+    let travels = [
+        "body",
+        "parts",
+        "media",
+        "last_section",
+        "lastSection",
+        "styles",
+        "numbering",
+        "comments",
+        "revisions",
+        "settings",
+        "core",
+        "sources",
+        "custom_props",
+        "customProps",
+        "footnote_separators",
+        "footnoteSeparators",
+        "endnote_separators",
+        "endnoteSeparators",
+        "passthrough",
+        "glossary",
+        "fit_state",
+        "fitState",
+    ];
+    let missing: Vec<&String> = keys.iter().filter(|k| !travels.contains(&k.as_str())).collect();
+    assert!(missing.is_empty(), "saved document fields no patch carries: {missing:?}");
+}

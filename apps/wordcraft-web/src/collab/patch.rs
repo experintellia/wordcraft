@@ -112,11 +112,14 @@ macro_rules! fields {
         $m!(endnote_separators, "endnoteSeparators");
         $m!(passthrough, "passthrough");
         $m!(glossary, "glossary");
+        $m!(fit_state, "fitState");
     };
 }
 
-/// Every field of a document travels in a patch: a field upstream adds breaks the build here
-/// until [`fields!`] (or the code for blocks, parts and pictures) carries it.
+/// Every field of a document travels in a patch: a public field upstream adds breaks the build here
+/// until [`fields!`] (or the code for blocks, parts and pictures) carries it, or it is named as one
+/// that stays on the device. Private fields are caches (`..`); `tests::every_saved_field_travels`
+/// checks the saved ones.
 #[allow(dead_code)]
 fn every_field_is_in_a_patch(d: &Document) {
     let Document {
@@ -136,6 +139,11 @@ fn every_field_is_in_a_patch(d: &Document) {
         endnote_separators: _,
         passthrough: _,
         glossary: _,
+        fit_state: _,
+        // Never saved: what the opened file held, and what a reader dropped. Each member has its own.
+        kept: _,
+        missing_pictures: _,
+        ..
     } = d;
 }
 
