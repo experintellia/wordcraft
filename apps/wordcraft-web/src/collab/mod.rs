@@ -372,13 +372,13 @@ impl Collab {
         if self.applied.is_empty() && ops.is_empty() {
             let start = patch::diff(&base(), &e.before);
             if !start.is_empty() {
-                let op = self.op("start", Json::Null, Selection::default(), None, s, e.time, Some(start));
+                let op = self.op("start", Json::Null, (Selection::default(), None), s, e.time, Some(start));
                 self.commit(op, base(), e.before.clone(), None, ops);
             }
         }
         let label = if e.id == "text.insert" { "Typing" } else { s.registry.get(&e.id).map_or("Edit", |c| c.label) };
         let label = label.trim_end_matches('…').to_string();
-        let plain = self.op(&e.id, e.params.clone(), e.sel.clone(), e.pending.clone(), s, e.time, None);
+        let plain = self.op(&e.id, e.params.clone(), (e.sel.clone(), e.pending.clone()), s, e.time, None);
         // A paste or Paste Formatting runs again with what it read, carried only when it needs it
         // (a paste from another program doesn't send this member's clipboard), the smallest way
         // that gives the same document and fits the chat; else it travels as a patch.
@@ -413,7 +413,8 @@ impl Collab {
         self.commit(op, e.before, e.after, Some(label), ops);
     }
 
-    fn op(&self, c: &str, p: Json, sel: Selection, pp: Option<CharProps>, s: &Session, t: u64, d: Option<Patch>) -> Op {
+    /// An op of command `c` run with `p` from selection `sel` and pending formatting `pp`.
+    fn op(&self, c: &str, p: Json, (sel, pp): (Selection, Option<CharProps>), s: &Session, t: u64, d: Option<Patch>) -> Op {
         let n = self.counts.get(&self.client).copied().unwrap_or(0).max(self.next);
         Op {
             i: (self.client, n),
@@ -480,7 +481,7 @@ impl Collab {
                 continue;
             };
             push(to, step);
-            let op = self.op(&e.id, Json::Null, e.sel.clone(), None, s, e.time, Some(d));
+            let op = self.op(&e.id, Json::Null, (e.sel.clone(), None), s, e.time, Some(d));
             let after = replay(&mut self.replica, &op, &[], None, now.clone()).0;
             if !patch::diff(&now, &after).is_empty() {
                 self.commit(op, now, after.clone(), None, ops);

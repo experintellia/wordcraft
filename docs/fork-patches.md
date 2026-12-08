@@ -1,6 +1,6 @@
 # Fork patches and their regression tests
 
-_Last updated: 2026-12-08 (inventory before the rebase onto upstream `main` at 7537db1e0)_
+_Last updated: 2026-12-08 (ported onto upstream `main` after its October 2026 move to the craft framework)_
 
 Every change this fork (`experintellia/wordcraft`, branch `webxdc`) carries on top of upstream, and
 the automated tests that pin it, so a rebase can't drop a fix unnoticed. Short hashes are the
@@ -30,15 +30,15 @@ built `.xdc` before a merge; "packaging check" is `packaging/webxdc/package.sh`'
 | de767356b | M-webxdc.4: range review follow-ups | `wordcraft-web` `collab::tests::a_range_keeps_out_what_others_type_in_front_of_it_forward_and_in_tables`<br>`wordcraft-web` `collab::tests::enter_at_the_start_of_a_range_deleted_meanwhile_still_converges` |  |
 | 2a2251171 | M-webxdc.4: is_multiple_of in the fuzz's range edits (Clippy) | — | test-only change (Clippy) |
 | 743d5479b | M-webxdc.4: review nits on the range follow-ups | — | test-only nits |
-| 2419ce100 | Upstream: fork patches checked against upstream's changes | `wordcraft-web` `collab::tests::quick_parts_travel_with_the_document`<br>`wordcraft-web` `collab::tests::hostile_ops_are_refused`<br>`wordcraft-ui-egui` `backstage::tests::a_single_document_host_offers_no_other_documents_files_or_printing`<br>`wordcraft-web` `collab::tests::a_paste_sends_the_clipboard_only_when_it_read_it` | chat name as author after prefs restore (`webxdc.rs`): manual only (wasm-only code); Quick Parts in patches: also a compile-time check in `patch.rs` |
+| 2419ce100 | Upstream: fork patches checked against upstream's changes | `wordcraft-ui-egui` `keytips::tests::in_a_chat_alt_1_is_the_first_quick_access_button_shown`<br>`wordcraft-web` `collab::tests::quick_parts_travel_with_the_document`<br>`wordcraft-web` `collab::tests::hostile_ops_are_refused`<br>`wordcraft-ui-egui` `backstage::tests::a_single_document_host_offers_no_other_documents_files_or_printing`<br>`wordcraft-web` `collab::tests::a_paste_sends_the_clipboard_only_when_it_read_it` | chat name as author after prefs restore (`webxdc.rs`): manual only (wasm-only code); Quick Parts in patches: also `collab::tests::every_saved_field_travels` |
 | 2abaaccdb | CI: run on webxdc, lint the wasm web app, allow 90 minutes | — | CI only |
-| fa4b2efdf | M-webxdc.ios: a tap on the page or a text field opens the keyboard on iOS | `wordcraft-ui-egui` `a_tap_on_the_page_places_the_caret_with_the_keyboard_up`<br>`wordcraft-ui-egui` `a_tap_on_a_text_field_focuses_it_with_the_keyboard_up`<br>`wordcraft-ui-egui` `desktops_are_unchanged`<br>`wordcraft-ui-egui` `every_text_field_is_a_text_zone` |  |
+| fa4b2efdf | M-webxdc.ios: a tap on the page or a text field opens the keyboard on iOS | `wordcraft-ui-egui` `a_tap_on_the_page_places_the_caret_with_the_keyboard_up`<br>`wordcraft-ui-egui` `a_tap_on_a_text_field_focuses_it_with_the_keyboard_up`<br>`wordcraft-ui-egui` `desktops_are_unchanged`<br>`wordcraft-ui-egui` `touch_typing::every_text_field_shown_is_a_text_zone` |  |
 | d6c32582d | M-webxdc.ios: review fixes for typing on touch screens | `wordcraft-ui-egui` `touch::tests::a_page_is_cut_around_what_covers_it`<br>`wordcraft-ui-egui` `a_dialog_over_the_page_cuts_a_hole_in_the_text_input`<br>`wordcraft-ui-egui` `a_hardware_key_on_the_page_takes_the_platform_text_input`<br>`wordcraft-ui-egui` `a_mouse_click_on_the_page_takes_the_platform_text_input_a_finger_tap_does_not` |  |
 | 47c6166e4 | M-webxdc.ios: menus keep their dismissing tap; first tap after a mouse types | `wordcraft-ui-egui` `a_menu_open_leaves_the_page_to_dismiss_it`<br>`wordcraft-ui-egui` `a_tap_that_reaches_the_canvas_on_a_page_opens_the_keyboard` |  |
 | 8c5982662 | M-webxdc.release: changelog and fork release tags | — | release docs/CI only |
 | 996a1973c | M-webxdc.ci: no debuginfo in CI, run pushes only on webxdc | — | CI only |
 | d89d63c34 | M-webxdc.review: crafted updates, reused op numbers, the chat host | `wordcraft-web` `collab::tests::op_numbers_are_not_reused_after_a_restart`<br>`wordcraft-web` `collab::tests::an_update_that_crashed_before_is_left_out` | the chat host part (`webxdc.rs`): manual only |
-| 572baa58f | M-webxdc.review: phone layout only on the web, Options and Export on a phone | `wordcraft-ui-egui` `a_narrow_desktop_window_keeps_the_desktop_layout`<br>`wordcraft-ui-egui` `backstage::tests::a_phone_shows_options_panes_as_a_menu_and_export_fits`<br>`wordcraft-ui-egui` `backstage::tests::in_a_chat_export_has_print_markup_and_no_community_link` |  |
+| 572baa58f | M-webxdc.review: phone layout only on the web, Options and Export on a phone | `wordcraft-ui-egui` `a_narrow_desktop_window_keeps_the_desktop_layout`<br>`wordcraft-ui-egui` `backstage::tests::a_phone_shows_options_in_one_column_and_export_fits`<br>`wordcraft-ui-egui` `backstage::tests::in_a_chat_export_has_print_markup_and_no_community_link` |  |
 | cb62f9455 | M-webxdc.review: Undo after others' deletions, hostile runs in patches | `wordcraft-web` `collab::patch::tests::hostile_runs_in_a_patch_are_repaired`<br>`wordcraft-web` `collab::tests::undo_looks_for_its_paragraphs_however_far_they_moved`<br>`wordcraft-web` `collab::tests::a_refused_undo_is_not_offered_again_as_a_redo` |  |
 | c027c02ff | M-webxdc.release: changelog limits and docs after the review | — | release docs only |
 | 05005e5fc | M-webxdc.review: forged op numbers, held typing's number, note separators | `wordcraft-web` `collab::patch::tests::hostile_runs_in_note_separators_are_repaired`<br>`wordcraft-web` `collab::tests::a_forged_op_number_leaves_a_members_numbering_alone` |  |
@@ -55,6 +55,38 @@ built `.xdc` before a merge; "packaging check" is `packaging/webxdc/package.sh`'
 | 8e6fcafd3 | M-webxdc.touch: the ribbon test is a guard | `wordcraft-ui-egui` `a_ribbon_button_keeps_the_keyboard_up_while_it_is_up` |  |
 | 3613c780e | M-webxdc.release: v0.9.0-webxdc.1 dated | — | changelog only |
 | (this rebase) | M-webxdc.tests: regression tests for the phone, chat and text-field fixes | see 6c884631c, 572baa58f, 2419ce100, fa4b2efdf | The text-field guard found Options' Initials field without a text zone; fixed. |
+
+## Port onto upstream's craft framework (December 2026)
+
+Upstream moved WordCraft onto its craft framework on 2026-10-26 (the UI split into `app/*.rs`, craft
+widgets, dialogs and page view, a measuring pass before each real pass, the web app on craft's
+`Host` and `Files`), so the fork was re-ported onto upstream `main` instead of rebased commit by
+commit. Every fix above kept its behaviour and its test; what changed:
+
+- The touch integration tests live in one binary, `crates/ui-egui/tests/it/` (`touch_typing.rs`,
+  `desktop_narrow_window.rs`), so their names start with `touch_typing::` / `desktop_narrow_window::`.
+  `fork-tests.txt` has the current names; the table keeps the original ones.
+- Text zones: craft draws the text fields, so they are found from egui's focus candidates (marked
+  text or holding a text-edit state), plus explicit `touch::text_zone` marks for the craft boxes
+  drawn idle (title-bar search, the ribbon and mini-toolbar font boxes). The guard is
+  `touch_typing::every_text_field_shown_is_a_text_zone`, over the accessibility tree.
+- Keyboard gating runs in an egui plugin's output hook, after craft writes the text-input request
+  at the end of the pass. Finger scrolling moves the page view's offset directly (wheel events are
+  scaled by craft's wheel speed). Read Mode swipes turn pages in the app.
+- Saving to the chat is `XdcFiles`, a craft `Files` service (`apps/wordcraft-web/src/web/webxdc.rs`):
+  a copy sent to the chat answers `Downloaded`, so upstream's save bookkeeping marks it saved only
+  then, and `Failed` leaves it unsaved.
+- On a phone, Options shows its pages as one column of cards (craft's `PreferencesLayout::Cards`)
+  instead of a page menu.
+- Paste Formatting shares what it reads: the brush, or else Copy Formatting's pick, which upstream
+  now keeps apart.
+- `yrs` stays at 0.28.0, the version `an_update_that_crashed_before_is_left_out` crashes; 0.28.2 no
+  longer does, which would leave the crash guard untested.
+- Upstream fix carried here: Read Mode no longer reflows in the measuring pass (it walked the
+  columns back every frame). `touch_typing::a_swipe_turns_the_page_in_read_mode` covers it.
+- New guard: `collab::tests::every_saved_field_travels` fails when the document gains a saved field
+  that shared editing doesn't send. It replaces the compile-time field list in `patch.rs`, which a
+  private field upstream added to `Document` made unable to catch anything.
 
 ## Rebase procedure
 
