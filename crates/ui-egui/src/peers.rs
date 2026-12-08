@@ -81,7 +81,7 @@ mod tests {
             Peer { name: "Ann".into(), color: 0, sel: Selection { anchor: Pos::body(0, 0), focus: Pos::body(0, 6) } },
             Peer { name: "X".repeat(500), color: usize::MAX, sel: Selection { anchor: far.clone(), focus: far } },
         ];
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(
             |ui, app: &mut WordApp| {
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);
