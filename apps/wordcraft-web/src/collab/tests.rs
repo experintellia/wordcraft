@@ -342,6 +342,8 @@ fn hostile_ops_are_refused() {
         json!({"i": [9, 4], "c": "text.insert", "p": {"text": "x"}, "sel": {"anchor": deep, "focus": deep}}),
         json!({"i": [9, 5], "c": "Edit", "d": {"b": [{"s": 77, "at": 999999, "n": 5, "h": 0, "v": []}]}}),
         json!({"i": [9, 6], "c": "Edit", "d": {"f": [{"k": "styles", "h": 1, "v": "junk"}]}}),
+        // 2419ce100: References › Manage Sources' `import` names a file too.
+        json!({"i": [9, 7], "c": "references.sources", "p": {"import": "/etc/passwd"}}),
         json!("not an op"),
     ];
     let mut other = peer(9, "Mallory");
@@ -351,6 +353,7 @@ fn hostile_ops_are_refused() {
         a.1.remote(&mut a.0, vec![u], LATER);
     }
     assert!(patch::diff(&before, &a.0.doc).is_empty(), "{}", text(&a.0));
+    assert!(!super::replayable("references.sources", &json!({"import": "/etc/passwd"})), "an import names a file");
 }
 
 #[test]
