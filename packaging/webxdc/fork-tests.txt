@@ -62,9 +62,9 @@ wordcraft-web collab::tests::enter_at_the_start_of_a_range_deleted_meanwhile_sti
 # 2419ce100 Upstream: fork patches checked against upstream's changes
 wordcraft-ui-egui keytips::tests::in_a_chat_alt_1_is_the_first_quick_access_button_shown
 wordcraft-web collab::tests::quick_parts_travel_with_the_document
-wordcraft-web collab::tests::hostile_ops_are_refused
-wordcraft-ui-egui backstage::tests::a_single_document_host_offers_no_other_documents_files_or_printing
-wordcraft-web collab::tests::a_paste_sends_the_clipboard_only_when_it_read_it
+# (also pins this commit) wordcraft-web collab::tests::hostile_ops_are_refused
+# (also pins this commit) wordcraft-ui-egui backstage::tests::a_single_document_host_offers_no_other_documents_files_or_printing
+# (also pins this commit) wordcraft-web collab::tests::a_paste_sends_the_clipboard_only_when_it_read_it
 # fa4b2efdf M-webxdc.ios: a tap on the page or a text field opens the keyboard on iOS
 wordcraft-ui-egui touch_typing::a_tap_on_the_page_places_the_caret_with_the_keyboard_up
 wordcraft-ui-egui touch_typing::a_tap_on_a_text_field_focuses_it_with_the_keyboard_up
@@ -93,7 +93,7 @@ wordcraft-web collab::tests::a_refused_undo_is_not_offered_again_as_a_redo
 wordcraft-web collab::patch::tests::hostile_runs_in_note_separators_are_repaired
 wordcraft-web collab::tests::a_forged_op_number_leaves_a_members_numbering_alone
 # 11fd4e69f M-webxdc.release: release from a tag's own commit, changelog notes for UI releases, fields beside a menu
-wordcraft-ui-egui touch_typing::a_menu_open_leaves_the_page_to_dismiss_it
+# (also pins this commit) wordcraft-ui-egui touch_typing::a_menu_open_leaves_the_page_to_dismiss_it
 # dd5eb1506 M-webxdc.touch: a finger drag scrolls the page; a long press selects
 wordcraft-ui-egui touch_typing::a_finger_drag_scrolls_the_page_and_leaves_the_caret
 wordcraft-ui-egui touch_typing::a_finger_drag_scrolls_sideways_on_a_page_wider_than_the_window_and_keeps_the_keyboard
@@ -133,6 +133,6 @@ wordcraft-ui-egui touch_typing::a_mini_toolbar_button_keeps_the_keyboard_up_whil
 wordcraft-ui-egui touch_typing::a_mini_toolbar_button_brings_no_keyboard_up_while_it_is_down
 wordcraft-ui-egui touch_typing::a_ribbon_button_keeps_the_keyboard_up_while_it_is_up
 # 8e6fcafd3 M-webxdc.touch: the ribbon test is a guard
-wordcraft-ui-egui touch_typing::a_ribbon_button_keeps_the_keyboard_up_while_it_is_up
+# (also pins this commit) wordcraft-ui-egui touch_typing::a_ribbon_button_keeps_the_keyboard_up_while_it_is_up
 # Port onto upstream's Oct 2026 restructure (craft framework)
 wordcraft-web collab::tests::every_saved_field_travels

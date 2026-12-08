@@ -10,6 +10,8 @@ use craft::update::stack_dialogs::{CheckChoice, UpdateCheckDialog};
 use craft::update::updater::{Action, Status, Updater};
 
 /// What the update flow keeps between passes: the updater and whether the check at start is on.
+/// The web build has no updater, so its runtime is empty.
+#[cfg_attr(target_arch = "wasm32", derive(Default))]
 pub(crate) struct Runtime {
     #[cfg(not(target_arch = "wasm32"))]
     updater: Updater,
@@ -21,14 +23,13 @@ pub(crate) struct Runtime {
     pub(crate) stub_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for Runtime {
     fn default() -> Self {
         Self {
-            #[cfg(not(target_arch = "wasm32"))]
             updater: Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")).with_translator(translate),
-            #[cfg(not(target_arch = "wasm32"))]
             startup_check: false,
-            #[cfg(all(test, not(target_arch = "wasm32")))]
+            #[cfg(test)]
             stub_calls: Default::default(),
         }
     }
