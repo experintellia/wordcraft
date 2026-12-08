@@ -12,7 +12,7 @@ use craft::ui::display::{Elide, Shade, Text};
 use craft::ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft::ui::layout_components::Row;
 use craft::ui::list::{List, ListRow};
-use craft::ui::patterns::preferences::{GroupSpec, PageSpec, PrefValue, PreferencesModel, PreferencesPage, RowKind, RowSpec};
+use craft::ui::patterns::preferences::{GroupSpec, PageSpec, PrefValue, PreferencesLayout, PreferencesModel, PreferencesPage, RowKind, RowSpec};
 use craft::ui::runtime::env::{LengthUnits, UnitKind, Units};
 use craft::ui::runtime::memory::Remember;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1006,7 +1006,9 @@ pub fn page(app: &mut WordApp, ui: &mut Ui) {
     state.selected = current;
     {
         let mut model = OptionsModel::new(app, native, motion_full);
-        PreferencesPage::new(Bind::bound(&mut state)).show(ui, &mut model);
+        // A phone has no room for the page list beside the settings: every page is a card in one column.
+        let layout = if crate::narrow(ui.ctx()) { PreferencesLayout::Cards } else { PreferencesLayout::Paged };
+        PreferencesPage::new(Bind::bound(&mut state)).layout(layout).show(ui, &mut model);
     }
     if PANES.contains(&state.selected.as_str()) {
         app.ui.options_pane = state.selected.clone();

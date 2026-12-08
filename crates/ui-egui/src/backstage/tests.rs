@@ -1045,3 +1045,126 @@ fn print_settings_buttons_stay_clear_of_the_bar_and_the_preview() {
         assert!(button.min.x >= column.min.x && button.max.x <= column.max.x - 4.0, "{name} leaves the bar's lane: {button:?} {column:?}");
     }
 }
+
+/// A document shared in a chat (webxdc): a single-document host whose files are `files`.
+fn chat_app(files: &Arc<ScriptedFiles>) -> WordApp {
+    let services = Services { single_document: true, ..Default::default() };
+    let a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Shared")), services);
+    a.with_host(Arc::new(craft::host::Host::builder(crate::APP).files(files.clone()).build()))
+}
+
+/// Fork c38184e46: a chat has one document. File offers nothing about other documents, files of
+/// its own or printing; Replace with File asks the host for a file; Save As and Export hand a copy
+/// to the host.
+#[test]
+fn a_single_document_host_offers_no_other_documents_files_or_printing() {
+    let files = Arc::new(ScriptedFiles::new().in_browser());
+    let mut a = chat_app(&files);
+    a.run("ui.backstage", json!({"value": true, "page": "home"})).unwrap();
+    let mut h = harness(a, egui::vec2(1440.0, 900.0));
+    assert_eq!(h.state().ui.backstage_page, "info", "Home is about other documents");
+    for gone in ["Home", "New", "Open", "Recover", "Save", "Print", "Close"] {
+        assert!(h.query_all_by_label(gone).next().is_none(), "File offers {gone}");
+    }
+    for kept in ["Info", "Save As", "Export", "Options"] {
+        assert!(h.query_all_by_label(kept).next().is_some(), "File lacks {kept}");
+    }
+    h.get_by_label("Replace with File…").click();
+    h.run_steps(4);
+    assert_eq!(files.requests().len(), 1, "Replace with File asks the host for a file");
+    let a = h.state_mut();
+    for id in ["file.new", "file.close", "file.save", "file.print", "font.add", "font.loadSystem", "file.autosave"] {
+        assert!(a.run(id, json!({})).is_err(), "{id} ran");
+    }
+    assert!(a.execute("ui.print", json!({})).is_err());
+    // A path names no file the chat has: Open asks the host for one instead.
+    assert_eq!(a.execute("file.open", json!({"path": "/etc/hostname"})).unwrap(), json!({"pending": "open"}));
+    assert_eq!(files.requests().len(), 2);
+    assert!(!a.offers("file.print") && !a.offers("file.new"));
+}
+
+/// Fork c38184e46: on a phone the Font dialog and the File pages stay on the screen, and the tab
+/// strip keeps its tabs.
+#[test]
+fn a_phone_keeps_dialogs_and_the_file_pages_on_screen() {
+    let (w, hgt) = (390.0, 844.0);
+    let mut a = chat_app(&Arc::new(ScriptedFiles::new().in_browser()));
+    a.run("ui.dialog", json!({"name": "font"})).unwrap();
+    let mut h = harness(a, egui::vec2(w, hgt));
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, hgt));
+    let dialogs: Vec<egui::Rect> = h.query_all_by_role(egui::accesskit::Role::Dialog).map(|n| n.rect()).collect();
+    assert!(!dialogs.is_empty(), "the Font dialog opened");
+    for r in dialogs {
+        assert!(screen.expand(0.5).contains_rect(r), "the dialog leaves the screen: {r:?}");
+    }
+    let host = h.state_mut().dialog_host_mut();
+    for d in host.open_dialogs() {
+        host.close_by_id(d.id);
+    }
+    h.run_steps(4);
+    assert!(h.query_all_by_label("Home").next().is_some(), "no Home tab on a phone");
+    h.state_mut().run("ui.backstage", json!({"value": true, "page": "info"})).unwrap();
+    h.run_steps(4);
+    assert!(h.query_by_label("Replace with File…").is_some());
+}
+
+/// Fork 572baa58f: in a chat, Export carries the Print Markup box (there is no Print page), and
+/// neither File nor Options offers the community link the sandbox can't open. A desktop app's
+/// Export page keeps the box on the Print page only.
+#[test]
+fn in_a_chat_export_has_print_markup_and_no_community_link() {
+    let mut a = chat_app(&Arc::new(ScriptedFiles::new().in_browser()));
+    a.run("ui.backstage", json!({"value": true, "page": "export"})).unwrap();
+    let mut h = harness(a, egui::vec2(1440.0, 900.0));
+    assert!(h.query_by_label("Print Markup").is_some(), "a chat's Export lacks Print Markup");
+    assert!(h.query_by_label("Discord community").is_none(), "File links to Discord in a chat");
+    h.state_mut().run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
+    h.run_steps(4);
+    assert!(h.query_by_label("Show the community button in the title bar").is_none(), "Options offers the Discord button in a chat");
+
+    let mut h = file_page(new_app(), "export");
+    assert!(h.query_by_label("Print Markup").is_none(), "the desktop Export page has no Print Markup box");
+    h.state_mut().run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
+    h.run_steps(4);
+    assert!(h.query_by_label("Show the community button in the title bar").is_some());
+}
+
+/// Fork 572baa58f: on a phone, Options has no page list beside the settings (its pages are cards
+/// in one column), and Export's buttons stay within the screen.
+#[test]
+fn a_phone_shows_options_in_one_column_and_export_fits() {
+    let mut a = chat_app(&Arc::new(ScriptedFiles::new().in_browser()));
+    a.run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
+    let mut h = harness(a, egui::vec2(390.0, 844.0));
+    let setting = h.get_by_label("Show the mini toolbar when text is selected").rect();
+    assert!(setting.max.x <= 390.0, "General's settings leave the screen: {setting:?}");
+    assert!(h.query_by_label("Pages").is_none(), "the page list is beside the settings on a phone");
+    h.state_mut().run("ui.backstage", json!({"value": true, "page": "export"})).unwrap();
+    h.run_steps(4);
+    let pdf: Vec<egui::Rect> = h.query_all_by_label_contains("PDF").map(|n| n.rect()).collect();
+    assert!(!pdf.is_empty(), "Export offers no PDF");
+    for r in pdf {
+        assert!(r.max.x <= 390.0, "Export's button leaves the screen: {r:?}");
+    }
+    // A wide window keeps the list.
+    let mut a = chat_app(&Arc::new(ScriptedFiles::new().in_browser()));
+    a.run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
+    let h = harness(a, egui::vec2(1440.0, 900.0));
+    assert!(h.query_by_label("Pages").is_some(), "the page list is gone on a wide window");
+}
+
+/// Fork 6c884631c: a copy sent to the chat counts as saved only once the messenger took it. A send
+/// that fails or is cancelled leaves the document unsaved, so Replace with File still asks first.
+#[test]
+fn a_copy_sent_to_the_chat_is_saved_only_once_the_messenger_took_it() {
+    for (outcome, dirty) in [(Picked::Downloaded("Shared.docx".into()), false), (Picked::Cancelled, true), (Picked::Failed("too big".into()), true)] {
+        let files = Arc::new(ScriptedFiles::held().in_browser());
+        let mut a = chat_app(&files);
+        a.run("text.insert", json!({"text": "Edit "})).unwrap();
+        let _ = a.execute("file.saveAs", json!({"path": "Shared.docx"}));
+        assert_eq!(files.open(), 1, "the copy waits for the messenger");
+        files.answer(outcome.clone());
+        a.settle_saves();
+        assert_eq!(a.session.dirty, dirty, "{outcome:?}");
+    }
+}

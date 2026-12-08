@@ -717,3 +717,19 @@ fn closing_the_backstage_ends_its_keytips() {
     assert!(!h.state().ui.backstage);
     assert_eq!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim(), "c", "C is typed");
 }
+
+/// Fork 2419ce100: in a chat (a single-document host) the Quick Access badges number the buttons
+/// the toolbar shows, so Alt, 1 is Undo there, not the Save the chat leaves out.
+#[test]
+fn in_a_chat_alt_1_is_the_first_quick_access_button_shown() {
+    let services = crate::Services { single_document: true, ..Default::default() };
+    let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Shared")), services);
+    assert_eq!(a.session.ribbon.qat().first().copied(), Some("file.save"), "Save leads the toolbar elsewhere");
+    a.run("text.insert", serde_json::json!({"text": "!"})).unwrap();
+    let mut h = harness(a);
+    h.input_mut().events.push(key_event(egui::Key::F10, true, egui::Modifiers::NONE));
+    crate::test_harness::frame(&mut h);
+    h.input_mut().events.push(key_event(egui::Key::Num1, true, egui::Modifiers::NONE));
+    crate::test_harness::frames(&mut h, 3);
+    assert_eq!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body), "Shared", "Alt, 1 undid the typing");
+}
