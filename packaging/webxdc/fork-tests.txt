@@ -45,7 +45,7 @@ wordcraft-web collab::ids::tests::backspace_delete_splits_and_merges_keep_ids
 wordcraft-web collab::ids::tests::hostile_anchors_and_paths_never_panic
 wordcraft-web collab::tests::typing_on_at_the_same_spot_keeps_each_ones_words_together
 wordcraft-web collab::tests::interleaved_typing_at_one_spot_stays_in_each_ones_order
-wordcraft-web collab::tests::timing_a_late_joiner_replays_a_long_log
+# (ignored timing test, run by hand) wordcraft-web collab::tests::timing_a_late_joiner_replays_a_long_log
 # e98e71460 M-webxdc.3: review fixes for character ids
 wordcraft-web collab::ids::tests::formatting_keeps_ids_and_a_new_table_doesnt_take_a_paragraph_start
 wordcraft-web collab::tests::a_table_put_where_someone_types_doesnt_take_the_typing
