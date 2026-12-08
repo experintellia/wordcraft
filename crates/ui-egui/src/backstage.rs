@@ -172,6 +172,11 @@ pub(crate) fn show(ui: &mut Ui, cx: &mut BodyCx<'_>, app: &mut WordApp) {
     if !has_document && !works_without_document(&app.ui.backstage_page) {
         app.ui.backstage_page = "home".into();
     }
+    // One document shared in a chat: no others to make or open, no file to save to or print from.
+    let single = app.services.single_document;
+    if single && !IN_CHAT.contains(&app.ui.backstage_page.as_str()) {
+        app.ui.backstage_page = "info".into();
+    }
     while let Some((command, _)) = cx.take_command::<BackstagePageCommand>() {
         match command {
             BackstagePageCommand::Back => {
@@ -190,10 +195,11 @@ pub(crate) fn show(ui: &mut Ui, cx: &mut BodyCx<'_>, app: &mut WordApp) {
     let page_band = (band - craft::ui::contract::pad_of(&craft::ui::runtime::env::Env::of(ui).tokens, Pad::Page)).max(0.0);
     let choice = MenuChoice::default();
     let current = app.ui.backstage_page.clone();
-    let show_discord = app.ui.show_discord;
+    // A messenger's sandbox can't open the community link.
+    let show_discord = app.ui.show_discord && !single;
     // The row starts at the reading start, so the side menu is at the right in a mirrored interface.
     let _ = Row::new().fill().show(ui, |ui, _| {
-        side_menu(ui, band, &current, has_document, show_discord, &choice);
+        side_menu(ui, band, &current, has_document, show_discord, single, &choice);
         let print = current == "print";
         // Stacked rows' spacing between a page's controls, as production's (Browse… over Browse in WordCraft…).
         // The page stands on the window's background (production's `t.ribbon`, #f9f9f9 light), not the white panel,
@@ -242,7 +248,7 @@ fn page_body(ui: &mut Ui, app: &mut WordApp, page: &str) {
 /// The side menu: Back, one button per page (the page buttons are one inspected region, from which
 /// the keytips take their rects), then About and the community link unless the user turned the
 /// community button off, as the title bar's pill does.
-fn side_menu(ui: &mut Ui, band: f32, current: &str, has_document: bool, show_discord: bool, choice: &MenuChoice) {
+fn side_menu(ui: &mut Ui, band: f32, current: &str, has_document: bool, show_discord: bool, single: bool, choice: &MenuChoice) {
     // At least the side menu's width and as tall as the window, About at its foot (production's 200 pt full-height
     // rail); its rows are the side menu place's (production's 38 pt rows of 14 pt names).
     let _ = Stack::new()
@@ -285,7 +291,7 @@ fn side_menu(ui: &mut Ui, band: f32, current: &str, has_document: bool, show_dis
                     |overrides| {
                         overrides.values.set(ControlPlace::SideMenu);
                     },
-                    |ui| page_rows(ui, current, has_document, choice),
+                    |ui| page_rows(ui, current, has_document, single, choice),
                 );
             });
         });
@@ -313,8 +319,11 @@ fn footer_links(ui: &mut Ui, show_discord: bool, choice: &MenuChoice) {
 }
 
 /// The side menu's page rows, one full-width button per page.
-fn page_rows(ui: &mut Ui, current: &str, has_document: bool, choice: &MenuChoice) {
-    for (id, name, icon) in PAGES {
+fn page_rows(ui: &mut Ui, current: &str, has_document: bool, single: bool, choice: &MenuChoice) {
+    // In a chat a file may still replace the shared document (the host's file picker).
+    let replace = [("replace", "Replace with File…", "open")];
+    let pages = PAGES.iter().filter(|(id, _, _)| !single || IN_CHAT.contains(id));
+    for &(id, name, icon) in replace.iter().filter(|_| single).chain(pages) {
         // No document open (#1129): Info, Save, Save As, Print and Export are greyed out.
         let on = has_document || works_without_document(id);
         let row = Button::new(label(name))
@@ -358,6 +367,9 @@ pub(crate) fn go_to_page(app: &mut WordApp, id: &str) {
         "saveAs" => {
             app.ui.backstage_page = "saveAs".into();
         }
+        "replace" => {
+            let _ = app.run("file.open", json!({}));
+        }
         // Not a page: `file.close` asks Save / Don't Save / Cancel first when there
         // are unsaved changes, and Cancel leaves the Backstage where it was.
         "close" => {
@@ -366,6 +378,9 @@ pub(crate) fn go_to_page(app: &mut WordApp, id: &str) {
         _ => app.ui.backstage_page = id.into(),
     }
 }
+
+/// The Backstage pages a [`crate::Services::single_document`] host shows.
+const IN_CHAT: [&str; 4] = ["info", "saveAs", "export", "options"];
 
 /// The Backstage pages that work while no document is open (#1129).
 fn works_without_document(page: &str) -> bool {

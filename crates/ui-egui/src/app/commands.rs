@@ -39,6 +39,9 @@ impl WordApp {
     /// Close, Envelopes, Labels and Finish & Merge on a document with unsaved changes first ask
     /// Save / Don't Save / Cancel, and the command runs once that is answered (`ui.saveChanges`).
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        if !self.offers(id) {
+            return Err(self.not_in_chat(id));
+        }
         if id == "file.close"
             && let Some(result) = self.raise_closing()
         {
@@ -155,6 +158,28 @@ impl WordApp {
         }
     }
 
+    /// Whether this host offers command `id`: a single-document host leaves out [`crate::NOT_IN_CHAT`].
+    pub fn offers(&self, id: &str) -> bool {
+        !(self.services.single_document && crate::NOT_IN_CHAT.contains(&id))
+    }
+
+    /// Why a single-document host refuses `id`, also shown in the status bar.
+    fn not_in_chat(&mut self, id: &str) -> String {
+        let e = if id.contains("print") || id.contains("Print") {
+            tl!("Printing isn't available in a chat. Export a PDF instead.").to_string()
+        } else {
+            tl!("This isn't available in a document shared in a chat.").to_string()
+        };
+        self.status(e.clone());
+        e
+    }
+
+    /// While a host loads the document (webxdc: the chat's stored edits), nothing is open:
+    /// the ribbon is greyed out and there is no page to type into.
+    pub fn set_loading(&mut self, loading: bool) {
+        self.no_document = loading.then(|| self.session.document_id());
+    }
+
     /// Run a command for a script or an agent (control channel, MCP bridge): never asks first.
     /// UI-level commands (`ui.*`) are handled here, the rest by the engine.
     pub fn execute(&mut self, id: &str, params: Value) -> Result<Value, String> {
@@ -201,6 +226,15 @@ impl WordApp {
         self.clear_command_targets(id);
         if let Some(error) = self.document_required_error(id) {
             return Err(error);
+        }
+        // The Save Changes prompt's Save still hands a copy over (see `NOT_IN_CHAT`).
+        if id != "file.save" && !self.offers(id) {
+            return Err(self.not_in_chat(id));
+        }
+        // A single-document host has no files to open by path: Open asks the host for one.
+        if self.services.single_document && id == "file.open" && params.get("data").is_none() {
+            self.open_dialog();
+            return Ok(json!({"pending": "open"}));
         }
         if let Some(r) = self.ui_command(id, &params) {
             return r;

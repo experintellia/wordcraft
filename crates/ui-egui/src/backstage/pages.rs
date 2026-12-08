@@ -62,8 +62,15 @@ pub(super) fn save_as(ui: &mut Ui, app: &mut WordApp) {
     if let Some(error) = app.backstage_state.save_as_error.clone() {
         error_line(ui, &error);
     }
+    if app.services.single_document {
+        let _ = Text::new(label("Sends a copy of the document to the chat.")).show(ui);
+    }
     if clicked(&Button::new(label("Browse…")).id_salt("save-as-browse").show(ui)) {
         app.save_as_dialog();
+    }
+    // A chat has no templates folder of its own.
+    if app.services.single_document {
+        return;
     }
     // Linux and the BSDs (#3535): WordCraft's own browser when the system dialog doesn't appear.
     #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
@@ -191,26 +198,34 @@ fn statistics(ui: &mut Ui, info: &serde_json::Value) {
 pub(super) fn export(ui: &mut Ui, app: &mut WordApp) {
     if app.ui.backstage_page == "print" {
         heading(ui, "Print");
-        // Print Markup (a print setting, as in Word): the comments beside each page.
-        let mut markup = app.session.prefs.print_markup;
-        let out = Checkbox::new(Bind::bound(&mut markup))
-            .label(label("Print Markup"))
-            .tooltip(
-                tl!("Comments beside each page and tracked changes in PDFs, prints and images; a comment list at the end of web pages, Markdown and text.")
-                    .to_owned(),
-            )
-            .show(ui);
-        if out.value().is_some() {
-            let _ = app.run("file.printMarkup", json!({"value": markup}));
-        }
+        markup_box(ui, app);
         crate::print_page::show(app, ui);
         return;
     }
     heading(ui, "Export");
     let _ = Text::new(label("Save a copy in another format. Printing goes through a PDF you can print from any viewer.")).show(ui);
+    // A chat has no Print page: exports take their markup setting from here.
+    if app.services.single_document {
+        markup_box(ui, app);
+    }
     // The Print page's settings column: the format buttons fill it, not the page (as production's 320 pt rows).
     // The row keeps the page's width from reaching the column, so the column is as wide as its least width.
     let _ = Row::new().show(ui, |ui, _| {
         let _ = Stack::new().least_width(LeastWidth::Dialog).gap(Gap::Stack).show(ui, |ui, _| crate::print_page::export_formats(app, ui));
     });
+}
+
+/// Print Markup (a print setting, as in Word): the comments beside each page.
+fn markup_box(ui: &mut Ui, app: &mut WordApp) {
+    let mut markup = app.session.prefs.print_markup;
+    let out = Checkbox::new(Bind::bound(&mut markup))
+        .label(label("Print Markup"))
+        .tooltip(
+            tl!("Comments beside each page and tracked changes in PDFs, prints and images; a comment list at the end of web pages, Markdown and text.")
+                .to_owned(),
+        )
+        .show(ui);
+    if out.value().is_some() {
+        let _ = app.run("file.printMarkup", json!({"value": markup}));
+    }
 }

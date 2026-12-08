@@ -95,10 +95,11 @@ const TITLE_FIT_GAP: f32 = 16.0;
 
 /// AutoSave and the Quick Access Toolbar, at the start of the bar; returns the rect they took.
 fn leading(app: &mut WordApp, ui: &mut Ui) -> Option<egui::Rect> {
-    let switch = autosave(app, ui);
+    // A document shared in a chat has no file of its own to save to.
+    let switch = (!app.services.single_document).then(|| autosave(app, ui));
     // Hidden (#1945): neither the buttons nor the … menu; the title centres as before.
     let toolbar = if app.ui.quick_access_toolbar { quick_access(app, ui) } else { None };
-    super::union([Some(switch), toolbar].into_iter().flatten())
+    super::union([switch, toolbar].into_iter().flatten())
 }
 
 /// The AutoSave switch: off and with the reason as its tooltip when AutoSave can't cover the document (#196,
@@ -136,7 +137,8 @@ fn autosave(app: &mut WordApp, ui: &mut Ui) -> egui::Rect {
 /// The user's Quick Access Toolbar commands, then the menu button that customizes it (#376); returns the rect they
 /// took.
 fn quick_access(app: &mut WordApp, ui: &mut Ui) -> Option<egui::Rect> {
-    let ids: Vec<String> = app.session.ribbon.qat().into_iter().map(str::to_string).collect();
+    // A single-document host leaves out what it doesn't offer (Save, Print, New…).
+    let ids: Vec<String> = app.session.ribbon.qat().into_iter().filter(|id| app.offers(id)).map(str::to_string).collect();
     let ctx = ui.ctx().clone();
     let mut rects = Vec::new();
     // The buttons are an inspected region, so the keytips badge them.
@@ -276,7 +278,8 @@ const DISCORD_ICON: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("wo
 /// search shows its magnifier alone as well.
 fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {
     let mut rects = vec![super::search::show(app, ui, step >= 2)];
-    if app.ui.show_discord {
+    // A messenger's sandbox can't open the community link.
+    if app.ui.show_discord && !app.services.single_document {
         let tip = TooltipSpec::new(tl!("Join the ArtCraft community on Discord").to_string());
         let clicked = if step >= 1 {
             let out = IconButton::new(IconId::new("discordPill"))

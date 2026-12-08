@@ -350,7 +350,9 @@ impl PreferencesModel for OptionsModel<'_> {
                         b("general.miniToolbar", tl!("Show the mini toolbar when text is selected"), app.ui.mini_toolbar),
                         b("general.darkPage", tl!("Dark page (white text on black)"), app.session.view.dark_mode)
                             .help(tl!("Show documents with their colours inverted, like View › Switch Modes. Saving, printing and PDFs are unchanged.")),
-                        b("general.showCommunity", tl!("Show the community button in the title bar"), app.ui.show_discord),
+                        b("general.showCommunity", tl!("Show the community button in the title bar"), app.ui.show_discord)
+                            // A messenger's sandbox can't open the community link.
+                            .visible(!app.services.single_document),
                         b(
                             "general.fontDownloadNotice",
                             tl!("Tell me when a document's missing fonts can be downloaded"),
@@ -363,9 +365,14 @@ impl PreferencesModel for OptionsModel<'_> {
                 ),
                 GroupSpec::new(
                     Some(tl!("Start-up")),
-                    vec![b("general.startScreen", tl!("Show the Start screen when WordCraft starts"), app.ui.start_screen).help(tl!(
-                        "On: WordCraft opens on File › Home, with a blank document, the templates and your recent documents. Off: it opens a blank document."
-                    ))],
+                    vec![
+                        b("general.startScreen", tl!("Show the Start screen when WordCraft starts"), app.ui.start_screen)
+                            .help(tl!(
+                                "On: WordCraft opens on File › Home, with a blank document, the templates and your recent documents. Off: it opens a blank document."
+                            ))
+                            // A document shared in a chat opens the chat's document, never a Start screen.
+                            .visible(!app.services.single_document),
+                    ],
                 ),
                 GroupSpec::new(
                     Some(tl!("Personalize")),

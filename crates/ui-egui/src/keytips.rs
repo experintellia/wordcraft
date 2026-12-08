@@ -560,6 +560,8 @@ pub(crate) fn show(ui: &mut Ui, app: &mut WordApp, ribbon: &RibbonOutput<String>
             .iter()
             // PLAN: chrome-w8 gives `qat_enabled` a leading `ctx`.
             .filter(|id| crate::chrome::qat_enabled(&ctx, app, id))
+            // A single-document host leaves out what it doesn't offer: Alt, 1 is the first button shown.
+            .filter(|id| app.offers(id))
             .map(|id| CommandRef::new(id.to_string()))
             .collect()
     } else {
