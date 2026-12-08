@@ -112,31 +112,8 @@ macro_rules! fields {
         $m!(endnote_separators, "endnoteSeparators");
         $m!(passthrough, "passthrough");
         $m!(glossary, "glossary");
+        $m!(fit_state, "fitState");
     };
-}
-
-/// Every field of a document travels in a patch: a field upstream adds breaks the build here
-/// until [`fields!`] (or the code for blocks, parts and pictures) carries it.
-#[allow(dead_code)]
-fn every_field_is_in_a_patch(d: &Document) {
-    let Document {
-        body: _,
-        parts: _,
-        media: _,
-        last_section: _,
-        styles: _,
-        numbering: _,
-        comments: _,
-        revisions: _,
-        settings: _,
-        core: _,
-        sources: _,
-        custom_props: _,
-        footnote_separators: _,
-        endnote_separators: _,
-        passthrough: _,
-        glossary: _,
-    } = d;
 }
 
 /// The patch that makes `a` into `b`.
@@ -179,7 +156,22 @@ pub fn apply(doc: &Document, patch: &Patch, at: &dyn Fn(StoryRef, usize) -> Opti
         return None;
     }
     let mut out = doc.clone();
-    // Parts first: a splice may be into a part the patch brings.
+    apply_parts(&mut out, doc, patch)?;
+    apply_splices(&mut out, patch, at)?;
+    apply_fields(&mut out, doc, patch)?;
+    repair_sent_fields(&mut out, patch);
+    for k in &patch.mr {
+        out.media.remove(k);
+    }
+    for (k, v) in &patch.m {
+        out.media.insert(k.clone(), Arc::new(base64_decode(v)?));
+    }
+    out.ensure_nonempty();
+    Some(out)
+}
+
+/// The parts `patch` brings or removes, checked against `doc`'s (a splice may be into one).
+fn apply_parts(out: &mut Document, doc: &Document, patch: &Patch) -> Option<()> {
     for f in &patch.f {
         let Some(id) = f.k.strip_prefix("part:") else { continue };
         let id: u32 = id.parse().ok()?;
@@ -195,7 +187,11 @@ pub fn apply(doc: &Document, patch: &Patch, at: &dyn Fn(StoryRef, usize) -> Opti
             }
         }
     }
-    // Splices from the last, so earlier indices stay put.
+    Some(())
+}
+
+/// The block splices of `patch`, from the last, so earlier indices stay put.
+fn apply_splices(out: &mut Document, patch: &Patch, at: &dyn Fn(StoryRef, usize) -> Option<(StoryRef, usize)>) -> Option<()> {
     let mut splices: Vec<(StoryRef, usize, &Splice)> = patch
         .b
         .iter()
@@ -220,6 +216,11 @@ pub fn apply(doc: &Document, patch: &Patch, at: &dyn Fn(StoryRef, usize) -> Opti
             }),
         );
     }
+    Some(())
+}
+
+/// The document fields of `patch` ([`fields!`]), each checked against `doc`'s.
+fn apply_fields(out: &mut Document, doc: &Document, patch: &Patch) -> Option<()> {
     macro_rules! field {
         ($f:ident, $k:literal) => {
             if let Some(f) = patch.f.iter().find(|f| f.k == $k) {
@@ -231,7 +232,11 @@ pub fn apply(doc: &Document, patch: &Patch, at: &dyn Fn(StoryRef, usize) -> Opti
         };
     }
     fields!(field);
-    // Fields that hold paragraphs are repaired like spliced blocks (sound ones stay shared).
+    Some(())
+}
+
+/// Fields that hold paragraphs are repaired like spliced blocks (sound ones stay shared).
+fn repair_sent_fields(out: &mut Document, patch: &Patch) {
     let sent = |k: &str| patch.f.iter().any(|f| f.k == k);
     let mut blocks: Vec<&mut Blocks> = vec![];
     for (k, seps) in [("footnoteSeparators", &mut out.footnote_separators), ("endnoteSeparators", &mut out.endnote_separators)] {
@@ -243,14 +248,6 @@ pub fn apply(doc: &Document, patch: &Patch, at: &dyn Fn(StoryRef, usize) -> Opti
         blocks.extend(out.glossary.iter_mut().map(|g| &mut g.blocks));
     }
     blocks.into_iter().flat_map(|b| b.iter_mut()).for_each(|b| repair(Arc::make_mut(b)));
-    for k in &patch.mr {
-        out.media.remove(k);
-    }
-    for (k, v) in &patch.m {
-        out.media.insert(k.clone(), Arc::new(base64_decode(v)?));
-    }
-    out.ensure_nonempty();
-    Some(out)
 }
 
 /// Repairs the runs of the paragraphs in `b` that don't cover their text exactly (a hostile op's:

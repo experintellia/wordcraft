@@ -1,6 +1,6 @@
 [package]
 name = "wordcraft-web"
-description = "WordCraft in the browser (eframe web runner, WebGL2)"
+description = "WordCraft in the browser (eframe web runner, WebGPU with WebGL2 fallback)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,15 +13,12 @@ workspace = true
 name = "wordcraft-web"
 path = "src/main.rs"
 
-[features]
-default = ["more-images"]
-# WebP and TIFF pictures; the webxdc build (webxdc.html) leaves them out to stay small.
-more-images = ["image/webp", "image/tiff"]
-
 [dependencies]
-image = { workspace = true }
 wordcraft-engine = { workspace = true }
 wordcraft-ui-egui = { workspace = true }
+# The Craft libraries through the facade (storytold/craft-libs): the host messages and bridge, the page command API,
+# browser files, clipboard and appearance, print, settings and the UI shell.
+craft = { workspace = true, features = ["web-api", "web-host", "platform-browser", "platform-appearance", "platform-clipboard", "automation", "print", "settings", "ui", "window"] }
 egui = { workspace = true }
 log = { workspace = true }
 serde_json = { workspace = true }
@@ -32,11 +29,14 @@ serde = { workspace = true }
 yrs = "0.28"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-# glow (WebGL2), not wgpu: egui draws plain textured triangles, and wgpu's WebGPU setup and naga
-# shader translator made the module bigger and the first frame later.
-eframe = { workspace = true, features = ["default_fonts", "glow", "accesskit"] }
-rfd = { workspace = true }
+# `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
+eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit"] }
+web-time = "1.1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlAnchorElement", "HtmlIFrameElement", "Blob", "BlobPropertyBag", "Url", "Location", "CssStyleDeclaration", "Event", "EventTarget", "BeforeUnloadEvent", "ClipboardEvent", "DataTransfer", "FileList", "File", "DomStringList", "IdbFactory", "IdbOpenDbRequest", "IdbRequest", "IdbDatabase", "IdbObjectStore", "IdbTransaction", "IdbTransactionMode", "MediaQueryList", "Storage", "HtmlInputElement", "FocusEvent", "FocusOptions", "VisualViewport", "TouchEvent", "TouchList", "Touch", "DomRect", "AddEventListenerOptions", "PointerEvent", "MouseEvent", "css"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "Blob", "Location", "CssStyleDeclaration", "Event", "EventTarget", "BeforeUnloadEvent", "ClipboardEvent", "DataTransfer", "FileList", "File", "DomStringList", "IdbFactory", "IdbOpenDbRequest", "IdbRequest", "IdbDatabase", "IdbObjectStore", "IdbTransaction", "IdbTransactionMode", "MessageEvent", "UrlSearchParams", "CustomEvent", "CustomEventInit", "Storage", "HtmlInputElement", "FocusEvent", "FocusOptions", "VisualViewport", "TouchEvent", "TouchList", "Touch", "DomRect", "AddEventListenerOptions", "PointerEvent", "MouseEvent", "css"] }
+
+[dev-dependencies]
+# The in-memory settings files the host-author trial runs over.
+craft = { workspace = true, features = ["settings-testing"] }

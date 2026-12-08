@@ -342,6 +342,8 @@ fn hostile_ops_are_refused() {
         json!({"i": [9, 4], "c": "text.insert", "p": {"text": "x"}, "sel": {"anchor": deep, "focus": deep}}),
         json!({"i": [9, 5], "c": "Edit", "d": {"b": [{"s": 77, "at": 999999, "n": 5, "h": 0, "v": []}]}}),
         json!({"i": [9, 6], "c": "Edit", "d": {"f": [{"k": "styles", "h": 1, "v": "junk"}]}}),
+        // 2419ce100: References › Manage Sources' `import` names a file too.
+        json!({"i": [9, 7], "c": "references.sources", "p": {"import": "/etc/passwd"}}),
         json!("not an op"),
     ];
     let mut other = peer(9, "Mallory");
@@ -351,6 +353,7 @@ fn hostile_ops_are_refused() {
         a.1.remote(&mut a.0, vec![u], LATER);
     }
     assert!(patch::diff(&before, &a.0.doc).is_empty(), "{}", text(&a.0));
+    assert!(!super::replayable("references.sources", &json!({"import": "/etc/passwd"})), "an import names a file");
 }
 
 #[test]
@@ -624,45 +627,55 @@ fn a_forged_op_number_leaves_a_members_numbering_alone() {
     assert_eq!(a.1.ids.last().copied(), mine, "Ann's numbering went on from her own ops");
 }
 
-/// A 39-byte update (found by fuzzing) that makes yrs 0.28 panic once the document holds two
-/// updates from Yjs client 7.
-const CRASHING_UPDATE: [u8; 39] = [
-    1, 1, 7, 144, 1, 136, 74, 7, 0, 1, 119, 5, 26, 123, 34, 111, 112, 34, 58, 49, 44, 34, 120, 34, 58, 34, 104, 101, 108, 108, 111, 32, 119, 111,
-    114, 108, 100, 125, 0,
-];
+thread_local! {
+    /// The update ([`patch::hash`]) that [`crash_on_marked`] panics on, standing in for an update
+    /// that crashes yrs (one did in yrs 0.28.0; 0.28.2 fixed it, so the guard can't rely on it).
+    static CRASH_ON: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
 
-/// Two updates from Yjs client 7, which [`CRASHING_UPDATE`] needs to crash.
-fn client_7_updates() -> Vec<Vec<u8>> {
+/// Called in `Collab::remote` where yrs applies update `hash`: panics as a crashing update would.
+pub(super) fn crash_on_marked(hash: u64) {
+    if CRASH_ON.with(std::cell::Cell::get) == Some(hash) {
+        panic!("a crafted update crashed the CRDT");
+    }
+}
+
+/// A sound update from Yjs client 7.
+fn client_7_update() -> Vec<u8> {
     let d = yrs::Doc::with_client_id(7);
     let a = d.get_or_insert_array("ops");
-    (0..2)
-        .map(|i| {
-            let mut t = d.transact_mut();
-            let sv = t.state_vector();
-            a.push_back(&mut t, format!("{{\"op\":{i},\"x\":\"hello world\"}}"));
-            t.encode_state_as_update_v1(&sv)
-        })
-        .collect()
+    let mut t = d.transact_mut();
+    a.push_back(&mut t, "{\"op\":0}");
+    t.encode_state_as_update_v1(&yrs::StateVector::default())
 }
 
 #[test]
 fn an_update_that_crashed_before_is_left_out() {
-    let crash = CRASHING_UPDATE.to_vec();
+    let crash = client_7_update();
+    let hash = patch::hash(&crash);
+    CRASH_ON.with(|c| c.set(Some(hash)));
     // The panic hook learns which update crashed (on the web the panic aborts the app).
     let mut a = peer(1, "Ann");
     start("Kept", &mut [&mut a]);
-    a.1.remote(&mut a.0, client_7_updates(), LATER);
     let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.1.remote(&mut a.0, vec![crash.clone()], LATER)));
-    assert!(crashed.is_err(), "yrs still panics on it (drop this test's first half once it doesn't)");
-    assert_eq!(replaying(), Some(patch::hash(&crash)));
-    // The next start leaves it out.
+    assert!(crashed.is_err());
+    assert_eq!(replaying(), Some(hash));
+    CRASH_ON.with(|c| c.set(None));
+    REPLAYING.with(|r| r.set(None));
+    // The next start leaves it out; without the mark it would have landed.
     let mut b = peer(2, "Bo");
     start("Kept", &mut [&mut b]);
-    b.1.skip.insert(patch::hash(&crash));
-    b.1.remote(&mut b.0, client_7_updates(), LATER);
-    b.1.remote(&mut b.0, vec![crash], LATER);
+    b.1.skip.insert(hash);
+    let before = b.1.state_vector();
+    b.1.remote(&mut b.0, vec![crash.clone()], LATER);
     assert_eq!(text(&b.0), "Kept");
+    assert_eq!(b.1.state_vector(), before, "the update was applied");
     assert!(replaying().is_none());
+    let mut c = peer(3, "Cy");
+    start("Kept", &mut [&mut c]);
+    let before = c.1.state_vector();
+    c.1.remote(&mut c.0, vec![crash], LATER);
+    assert_ne!(c.1.state_vector(), before, "a sound update lands");
 }
 
 #[test]
@@ -857,4 +870,41 @@ fn quick_parts_travel_with_the_document() {
     sync(&mut [&mut a, &mut b]);
     same_doc(&a.0, &b.0);
     assert_eq!(b.0.doc.glossary.len(), 1);
+}
+
+/// Every field a document saves travels in a patch (`patch::fields!`, blocks, parts and pictures):
+/// a field upstream adds to the saved document fails here until a patch carries it.
+#[test]
+fn every_saved_field_travels() {
+    let mut doc = Document::from_text("Kilns");
+    doc.fit_state = Some(Default::default());
+    let saved = serde_json::to_value(&doc).unwrap_or_default();
+    let keys: Vec<String> = saved.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    assert!(!keys.is_empty());
+    let travels = [
+        "body",
+        "parts",
+        "media",
+        "last_section",
+        "lastSection",
+        "styles",
+        "numbering",
+        "comments",
+        "revisions",
+        "settings",
+        "core",
+        "sources",
+        "custom_props",
+        "customProps",
+        "footnote_separators",
+        "footnoteSeparators",
+        "endnote_separators",
+        "endnoteSeparators",
+        "passthrough",
+        "glossary",
+        "fit_state",
+        "fitState",
+    ];
+    let missing: Vec<&String> = keys.iter().filter(|k| !travels.contains(&k.as_str())).collect();
+    assert!(missing.is_empty(), "saved document fields no patch carries: {missing:?}");
 }
