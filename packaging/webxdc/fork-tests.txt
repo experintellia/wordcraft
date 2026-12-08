@@ -1,0 +1,121 @@
+# Regression tests that pin this fork's own fixes; packaging/webxdc/fork-tests.sh runs them and
+# fails when one no longer exists or fails. docs/fork-patches.md says which fix each one pins.
+#
+# One per line: `cargo <package> <exact test name as cargo test -- --list prints it>` or
+# `node <path to a node:test file>`. `#` starts a comment. Every fork-only fix adds its test here
+# in the same pull request.
+#
+# Seeded with every test the fork added since its merge base with upstream, grouped by file.
+
+# apps/wordcraft-web/src/collab/ids.rs
+cargo wordcraft-web collab::ids::tests::typed_characters_keep_their_place_through_others_typing
+cargo wordcraft-web collab::ids::tests::backspace_delete_splits_and_merges_keep_ids
+cargo wordcraft-web collab::ids::tests::formatting_keeps_ids_and_a_new_table_doesnt_take_a_paragraph_start
+cargo wordcraft-web collab::ids::tests::a_character_is_found_before_and_after
+cargo wordcraft-web collab::ids::tests::hostile_anchors_and_paths_never_panic
+
+# apps/wordcraft-web/src/collab/patch.rs
+cargo wordcraft-web collab::patch::tests::a_patch_makes_one_document_into_the_other
+cargo wordcraft-web collab::patch::tests::a_patch_is_refused_once_the_same_thing_changed
+cargo wordcraft-web collab::patch::tests::hostile_runs_in_a_patch_are_repaired
+cargo wordcraft-web collab::patch::tests::hostile_runs_in_note_separators_are_repaired
+cargo wordcraft-web collab::patch::tests::hostile_patches_are_refused
+
+# apps/wordcraft-web/src/collab/rebase.rs
+cargo wordcraft-web collab::rebase::tests::typing_before_a_position_moves_it
+cargo wordcraft-web collab::rebase::tests::same_spot_stays_before_the_insertion
+cargo wordcraft-web collab::rebase::tests::splits_merges_and_new_paragraphs_shift_paths
+cargo wordcraft-web collab::rebase::tests::deleted_text_collapses_and_parts_follow_their_new_ids
+cargo wordcraft-web collab::rebase::tests::a_position_between_two_changes_keeps_its_place
+cargo wordcraft-web collab::rebase::tests::hostile_paths_never_panic
+
+# apps/wordcraft-web/src/collab/tests.rs
+cargo wordcraft-web collab::tests::typing_in_different_paragraphs_merges
+cargo wordcraft-web collab::tests::typing_in_the_same_paragraph_lands_where_each_meant
+cargo wordcraft-web collab::tests::a_split_and_typing_after_it_merge
+cargo wordcraft-web collab::tests::the_selection_follows_others_edits
+cargo wordcraft-web collab::tests::author_time_and_autocorrect_travel_with_the_op
+cargo wordcraft-web collab::tests::concurrent_comments_and_replies_keep_their_threads
+cargo wordcraft-web collab::tests::undo_takes_back_only_your_own_changes
+cargo wordcraft-web collab::tests::undo_is_refused_once_someone_changed_the_same_paragraph
+cargo wordcraft-web collab::tests::undo_looks_for_its_paragraphs_however_far_they_moved
+cargo wordcraft-web collab::tests::a_refused_undo_is_not_offered_again_as_a_redo
+cargo wordcraft-web collab::tests::typing_is_shared_as_one_op_once_it_pauses
+cargo wordcraft-web collab::tests::an_op_that_cant_run_again_carries_its_change
+cargo wordcraft-web collab::tests::a_paste_sends_the_clipboard_only_when_it_read_it
+cargo wordcraft-web collab::tests::a_paste_and_paste_formatting_merge_with_typing_in_the_same_paragraph
+cargo wordcraft-web collab::tests::hostile_ops_are_refused
+cargo wordcraft-web collab::tests::layout_dependent_results_are_the_same_everywhere
+cargo wordcraft-web collab::tests::random_concurrent_edits_converge
+cargo wordcraft-web collab::tests::every_member_starts_from_the_same_blank_document
+cargo wordcraft-web collab::tests::an_edit_too_big_to_share_is_taken_back
+cargo wordcraft-web collab::tests::an_opened_file_travels_as_its_bytes_and_names_the_document
+cargo wordcraft-web collab::tests::only_editing_preferences_travel
+cargo wordcraft-web collab::tests::a_patch_lands_in_the_right_block_while_others_edit
+cargo wordcraft-web collab::tests::an_edit_in_a_story_someone_deleted_does_nothing
+cargo wordcraft-web collab::tests::an_op_that_crashed_before_is_left_out
+cargo wordcraft-web collab::tests::op_numbers_are_not_reused_after_a_restart
+cargo wordcraft-web collab::tests::a_forged_op_number_leaves_a_members_numbering_alone
+cargo wordcraft-web collab::tests::an_update_that_crashed_before_is_left_out
+cargo wordcraft-web collab::tests::an_edit_nobody_stored_can_be_stored_by_whoever_has_it
+cargo wordcraft-web collab::tests::typing_on_at_the_same_spot_keeps_each_ones_words_together
+cargo wordcraft-web collab::tests::interleaved_typing_at_one_spot_stays_in_each_ones_order
+cargo wordcraft-web collab::tests::a_table_put_where_someone_types_doesnt_take_the_typing
+cargo wordcraft-web collab::tests::deleting_a_range_keeps_what_others_type_in_front_of_it
+cargo wordcraft-web collab::tests::a_range_keeps_out_what_others_type_in_front_of_it_forward_and_in_tables
+cargo wordcraft-web collab::tests::enter_at_the_start_of_a_range_deleted_meanwhile_still_converges
+cargo wordcraft-web collab::tests::quick_parts_travel_with_the_document
+
+# crates/engine/src/tests.rs
+cargo wordcraft-engine tests::the_journal_records_top_level_edits_as_they_ran_and_leaves_undo_to_the_host
+
+# crates/ui-egui/src/backstage.rs
+cargo wordcraft-ui-egui backstage::tests::a_single_document_host_offers_no_other_documents_files_or_printing
+cargo wordcraft-ui-egui backstage::tests::a_phone_keeps_dialogs_and_the_file_pages_on_screen
+
+# crates/ui-egui/src/peers.rs
+cargo wordcraft-ui-egui peers::tests::peers_draw_even_with_positions_this_document_lacks
+
+# crates/ui-egui/src/touch.rs
+cargo wordcraft-ui-egui touch::tests::a_page_is_cut_around_what_covers_it
+
+# crates/ui-egui/tests/touch_typing.rs
+cargo wordcraft-ui-egui a_tap_on_the_page_places_the_caret_with_the_keyboard_up
+cargo wordcraft-ui-egui a_tap_on_a_text_field_focuses_it_with_the_keyboard_up
+cargo wordcraft-ui-egui a_dialog_over_the_page_cuts_a_hole_in_the_text_input
+cargo wordcraft-ui-egui a_menu_open_leaves_the_page_to_dismiss_it
+cargo wordcraft-ui-egui a_tap_that_reaches_the_canvas_on_a_page_opens_the_keyboard
+cargo wordcraft-ui-egui a_hardware_key_on_the_page_takes_the_platform_text_input
+cargo wordcraft-ui-egui a_mouse_click_on_the_page_takes_the_platform_text_input_a_finger_tap_does_not
+cargo wordcraft-ui-egui a_finger_drag_scrolls_the_page_and_leaves_the_caret
+cargo wordcraft-ui-egui a_finger_drag_scrolls_sideways_on_a_page_wider_than_the_window_and_keeps_the_keyboard
+cargo wordcraft-ui-egui a_fling_coasts_on_and_a_new_touch_stops_it
+cargo wordcraft-ui-egui a_finger_tap_on_the_page_places_the_caret
+cargo wordcraft-ui-egui a_tap_the_text_input_takes_leaves_the_caret_to_it
+cargo wordcraft-ui-egui a_long_press_selects_the_word_and_a_drag_extends_it
+cargo wordcraft-ui-egui a_long_press_lifted_opens_the_context_menu_on_the_word
+cargo wordcraft-ui-egui a_mouse_drag_still_selects_on_desktops
+cargo wordcraft-ui-egui a_finger_whose_end_was_lost_doesnt_lock_the_page
+cargo wordcraft-ui-egui a_long_press_is_a_pointer_press_for_egui_not_a_touch
+cargo wordcraft-ui-egui a_finger_landing_right_after_a_tap_leaves_no_button_pressed
+cargo wordcraft-ui-egui a_finger_landing_right_after_a_long_press_leaves_no_button_pressed
+cargo wordcraft-ui-egui a_pinch_whose_ends_were_lost_leaves_no_touches
+cargo wordcraft-ui-egui a_pinch_ends_and_one_finger_scrolls_again
+cargo wordcraft-ui-egui a_finger_on_the_ribbon_passes_through
+cargo wordcraft-ui-egui a_finger_passing_through_whose_end_was_lost_leaves_the_page_to_scroll
+cargo wordcraft-ui-egui a_cancelled_long_press_opens_no_menu
+cargo wordcraft-ui-egui a_double_tap_with_the_keyboard_down_selects_the_word
+cargo wordcraft-ui-egui a_swipe_turns_the_page_in_read_mode
+cargo wordcraft-ui-egui a_pinch_zooms_a_one_page_document_wherever_the_fingers_land
+cargo wordcraft-ui-egui a_pinch_zooms_a_two_page_document_too
+cargo wordcraft-ui-egui a_pinch_zooms_with_the_keyboard_up_and_down
+cargo wordcraft-ui-egui a_finger_on_file_is_files_own
+cargo wordcraft-ui-egui a_fling_stops_when_file_opens
+cargo wordcraft-ui-egui a_pen_selects_as_with_a_mouse
+cargo wordcraft-ui-egui a_finger_on_the_scroll_bar_drags_it
+cargo wordcraft-ui-egui a_tap_by_the_edges_of_the_view_places_a_caret
+cargo wordcraft-ui-egui a_finger_passing_through_lifted_in_the_frame_a_page_finger_lands_releases_the_pointer
+cargo wordcraft-ui-egui desktops_are_unchanged
+cargo wordcraft-ui-egui a_mini_toolbar_button_keeps_the_keyboard_up_while_it_is_up
+cargo wordcraft-ui-egui a_mini_toolbar_button_brings_no_keyboard_up_while_it_is_down
+cargo wordcraft-ui-egui a_ribbon_button_keeps_the_keyboard_up_while_it_is_up
