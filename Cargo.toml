@@ -170,6 +170,13 @@ lto = "thin"
 codegen-units = 16
 debug = 0
 
+# The web and webxdc builds (trunk: `data-cargo-profile`): smaller wasm, which loads and compiles sooner.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
 # Required by craft-pdf: the backend rejects writers that failed during unwinding.
 # The framework's patches, which Cargo does not carry over to dependents: its vendored crates from craft-libs,
 # and the egui and winit forks it builds with.
