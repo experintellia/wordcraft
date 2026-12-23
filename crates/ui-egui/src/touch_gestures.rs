@@ -19,6 +19,9 @@ use egui::{Event, PointerButton, Pos2, TouchId, TouchPhase, Vec2};
 
 /// How far (points) a finger may move and still tap or long-press (the web shell uses it too).
 pub const SLOP: f32 = 8.0;
+/// How long after a tap, and how close to it, a second one makes a double tap (seconds, points).
+const DOUBLE_TAP_S: f64 = 0.5;
+const DOUBLE_TAP_PT: f32 = 24.0;
 /// Most fingers of a pinch followed.
 const MAX_FINGERS: usize = 10;
 /// Most frames of synthesised input waiting (a tap's release, a long press's clicks).
@@ -62,7 +65,7 @@ pub struct Gestures {
     queue: VecDeque<Vec<Event>>,
     /// Scroll not yet applied (screen points, positive = content moves down/right).
     scroll: Vec2,
-    momentum: crate::scroll::Momentum,
+    momentum: crate::touch_momentum::Momentum,
     /// A primary press passed through to egui and isn't released yet (a pen's), and whether one was
     /// before this frame (a finger's own press comes in the frame of its touch).
     pointer_down: bool,
@@ -73,6 +76,10 @@ pub struct Gestures {
     finger: bool,
     /// The fingers of a pinch egui has touches for, and where they landed.
     pinch: Vec<(TouchId, Pos2)>,
+    /// Where and when the last tap clicked.
+    last_tap: Option<(Pos2, f64)>,
+    /// Read Mode: the sideways swipe of the finger on the columns so far.
+    pub(crate) swipe: Vec2,
 }
 
 impl Default for Gestures {
@@ -87,6 +94,8 @@ impl Default for Gestures {
             clock: 0.0,
             finger: false,
             pinch: Vec::new(),
+            last_tap: None,
+            swipe: Vec2::ZERO,
         }
     }
 }
@@ -98,7 +107,7 @@ impl Gestures {
         let now = raw.time.unwrap_or(self.clock + f64::from(raw.predicted_dt));
         self.clock = now;
         // Pens (an iPad's Pencil also sends touches) select as with a mouse.
-        let stylus: Vec<TouchId> = ctx.data_mut(|d| d.remove_temp::<Vec<TouchId>>(egui::Id::new(STYLUS))).unwrap_or_default();
+        let stylus: Vec<TouchId> = ctx.data_mut(|d| d.remove_temp::<Vec<TouchId>>(egui::Id::unique(STYLUS))).unwrap_or_default();
         let (hold, ours) = (ctx.options(|o| o.input_options.max_click_duration), |p: Pos2| {
             page.is_some_and(|r| r.contains(p)) && ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)
         });
@@ -108,7 +117,7 @@ impl Gestures {
         }
         // A finger alone on the screen: a touch still followed lost its end (lifted where nothing
         // reported it), and is done.
-        let alone = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(ALONE))).unwrap_or(false);
+        let alone = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(ALONE))).unwrap_or(false);
         let mut out = if alone { self.abandon() } else { self.queue.pop_front().unwrap_or_default() };
         self.down_before = self.pointer_down;
         self.finger = !out.is_empty();
@@ -158,7 +167,7 @@ impl Gestures {
             ctx.request_repaint();
         }
         let held = matches!(self.phase, Phase::Hold { .. });
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(HELD), held));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(HELD), held));
         raw.events = out;
     }
 
@@ -210,9 +219,19 @@ impl Gestures {
         }
     }
 
+    /// A tap the web shell's text input took over the page: a click there, its release next frame.
+    pub(crate) fn tap(&mut self, raw: &mut egui::RawInput, at: Pos2) {
+        self.click(&mut raw.events, at, PointerButton::Primary);
+    }
+
     /// The page can scroll no farther: stop the fling.
     pub fn hit_edge(&mut self) {
         self.momentum.cancel();
+    }
+
+    /// No finger is on the page, and none is being followed.
+    pub fn idle(&self) -> bool {
+        self.phase == Phase::Idle && self.queue.is_empty()
     }
 
     /// This frame's pointer input stands for a finger (no mouse click).
@@ -356,8 +375,17 @@ impl Gestures {
         self.now_or_later(out, vec![Event::PointerMoved(centre.to_pos2())]);
     }
 
-    /// A press now and its release next frame (the page sees one click per frame).
+    /// A press now and its release next frame (the page sees one click per frame). A tap close to
+    /// the last one, soon after it, lands where that one did: fingers miss by more than a mouse,
+    /// and the page counts a double click only within a few points.
     fn click(&mut self, out: &mut Vec<Event>, at: Pos2, button: PointerButton) {
+        let at = match self.last_tap {
+            Some((last, when)) if button == PointerButton::Primary && self.clock - when <= DOUBLE_TAP_S && last.distance(at) <= DOUBLE_TAP_PT => last,
+            _ => at,
+        };
+        if button == PointerButton::Primary {
+            self.last_tap = Some((at, self.clock));
+        }
         self.now_or_later(out, vec![Event::PointerMoved(at), press(at, button, true)]);
         self.later(vec![press(at, button, false)]);
     }
@@ -381,13 +409,13 @@ impl Gestures {
 
 /// Whether a long press holds the page (the web shell then takes the finger for no tap).
 pub fn long_pressed(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(egui::Id::new(HELD))).unwrap_or(false)
+    ctx.data(|d| d.get_temp(egui::Id::unique(HELD))).unwrap_or(false)
 }
 
 /// The web shell saw a finger land with no other on the screen: any gesture still in progress
 /// lost its end.
 pub fn finger_alone(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(ALONE), true));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ALONE), true));
 }
 
 fn touch_event(id: TouchId, phase: TouchPhase, pos: Pos2) -> Event {
@@ -396,7 +424,7 @@ fn touch_event(id: TouchId, phase: TouchPhase, pos: Pos2) -> Event {
 
 /// The web shell saw these touches start from a pen (Safari's `touchType` "stylus").
 pub fn stylus(ctx: &egui::Context, id: TouchId) {
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<TouchId>>(egui::Id::new(STYLUS)).push(id));
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<TouchId>>(egui::Id::unique(STYLUS)).push(id));
 }
 
 const STYLUS: &str = "wordcraft.touch_stylus";

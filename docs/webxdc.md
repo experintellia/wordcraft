@@ -109,7 +109,7 @@ pictures can't be inserted, and ones inside an opened document don't show.
 In the web app (never the desktop one), below 600 pt (`PHONE_WIDTH`) the chrome keeps what fits:
 no rulers, the title bar's search shrinks to its icon, upstream's narrow ribbon shows Share/Editing/
 Comments as icons, the status bar keeps the page, word count and zoom, dialogs and File's pages
-stay on screen (and scroll), Options lists its panes as a menu, panes cover the page, and the web
+stay on screen (and scroll), Options shows its pages as one column of cards, panes cover the page, and the web
 shell starts with the page fitted to the width.
 
 ## Touch screens
