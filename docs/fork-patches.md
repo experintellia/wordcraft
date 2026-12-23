@@ -1,6 +1,6 @@
 # Fork patches and their regression tests
 
-_Last updated: 2026-12-08 (ported onto upstream `main` after its October 2026 move to the craft framework)_
+_Last updated: 2026-12-23 (ported onto upstream `main` after its October 2026 move to the craft framework; merged with upstream again on 2026-12-23)_
 
 Every change this fork (`experintellia/wordcraft`, branch `webxdc`) carries on top of upstream, and
 the automated tests that pin it, so a rebase can't drop a fix unnoticed. Short hashes are the
@@ -83,8 +83,11 @@ commit. Every fix above kept its behaviour and its test; what changed:
 - `yrs` moves to 0.28.2, which no longer panics on the fuzz-found update the crash guard was
   tested with. `an_update_that_crashed_before_is_left_out` now injects the panic through a
   test-only hook where `Collab::remote` applies an update, so it no longer depends on a yrs bug.
-- Upstream fix carried here: Read Mode no longer reflows in the measuring pass (it walked the
-  columns back every frame). `touch_typing::a_swipe_turns_the_page_in_read_mode` covers it.
+- Read Mode reflowing in the measuring pass (it walked the columns back every frame) was fixed
+  here first, then upstream fixed it the same way; upstream's fix is kept.
+  `touch_typing::a_swipe_turns_the_page_in_read_mode` covers it.
+- Upstream's `Session::run_depth` counts dispatches for the Normal template queue; the journal's
+  own top-level counter is `journal_depth`, so neither changes what the other sees.
 - New guard: `collab::tests::every_saved_field_travels` fails when the document gains a saved field
   that shared editing doesn't send. It replaces the compile-time field list in `patch.rs`, which a
   private field upstream added to `Document` made unable to catch anything.

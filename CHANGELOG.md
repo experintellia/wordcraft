@@ -8,13 +8,13 @@ section here (`.github/workflows/release-webxdc.yml`). Upstream WordCraft's own 
 
 ## Unreleased
 
-Based on upstream WordCraft 0.20.2 (`main` of 2026-12-08), which rebuilt the interface on its craft
+Based on upstream WordCraft 0.22.0 (`main` of 2026-12-23), which rebuilt the interface on its craft
 framework: new-look dialogs, ribbon, File pages and page view, and two months of upstream fixes and
 features. Everything the chat app did before still works the same way.
 
 - On a phone, File › Options shows all its settings in one scrolling column.
 - Paste Formatting from Copy Formatting is shared with everyone in the chat.
-- Read Mode keeps the page you swiped to (an upstream bug walked it back).
+- Read Mode keeps the page you swiped to.
 
 ## v0.9.0-webxdc.1 — 2026-10-28
 
