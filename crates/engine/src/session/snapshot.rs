@@ -199,7 +199,7 @@ impl Session {
             // The host's record of edits, like the clipboard: not part of the document's history.
             journal: _,
             host_history: _,
-            run_depth: _,
+            journal_depth: _,
             edit_after: _,
         } = self;
         let head = if history.len() + SNAPSHOT_HEAD > MAX_UNDO { history.iter().take(SNAPSHOT_HEAD).cloned().collect() } else { Vec::new() };

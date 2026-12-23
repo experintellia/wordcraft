@@ -581,9 +581,7 @@ fn update_viewport(app: &mut WordApp, full: Rect, metrics: &ReadingMetrics, side
     if app.session.view.read_mode {
         let scale = ReadingView::screen_scale(app.session.view.read_zoom.clamp(0.75, 1.5));
         let (w, h) = reading_size(full.size(), scale, metrics, app.session.view.read_column_width);
-        // A measuring run lays the body out in another rect than the real run (without the status bar): it reflows
-        // nothing, or each pass would reflow twice and walk the columns back towards the start.
-        let changed = !sizing && ((app.session.view.read_width - w).abs() > 0.5 || (app.session.view.read_height - h).abs() > 0.5);
+        let changed = (app.session.view.read_width - w).abs() > 0.5 || (app.session.view.read_height - h).abs() > 0.5;
         let forced = std::mem::take(&mut app.canvas.read_force_reflow);
         if changed || forced {
             reflow_anchor = app.canvas.read_first_visible.clone();

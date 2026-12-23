@@ -314,8 +314,9 @@ pub struct Session {
     /// Shared editing: the host's undo and redo lists (labels, oldest first), which the Undo and
     /// Redo buttons and lists show instead of the session's own.
     pub host_history: Option<(Vec<String>, Vec<String>)>,
-    /// How deep `run` is in nested commands (0: a command run by the UI or a script).
-    run_depth: u32,
+    /// How deep [`Session::run`] is for the journal (0: a command run by the UI or a script);
+    /// apart from `run_depth`, which counts dispatches for the Normal template queue.
+    journal_depth: u32,
 }
 
 /// A command a [`Session::journal`] recorded: what ran, as it ran.
@@ -329,7 +330,7 @@ pub struct Edit {
     /// What a paste read from the clipboard, and the formatting the Format Painter held, before
     /// it ran (`None` for other commands).
     pub clipboard: Option<Fragment>,
-    pub painter: Option<(CharProps, wordcraft_doc::props::ParaProps, bool)>,
+    pub painter: Option<(CharProps, Option<wordcraft_doc::props::ParaProps>, bool)>,
     /// The clock it read (Unix seconds; [`crate::cmd::set_clock`]).
     pub time: u64,
     /// The document before and after (blocks are shared, so cheap), and the selection after.

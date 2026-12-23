@@ -268,7 +268,7 @@ impl Session {
             user_dict_path: _,
             normal_store: _,
             pending_template: _,
-            run_depth: _,
+            journal_depth: _,
             default_user_dict_path: _,
             clipboard: _,
             clipboard_styles: _,

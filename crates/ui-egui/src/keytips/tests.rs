@@ -1017,8 +1017,6 @@ fn design_set_as_default_keytip_asks_first() {
     assert!(a.dialog_host.open_dialogs().iter().any(|d| d.key.as_deref() == Some("designSetDefault")), "the question opens");
     assert!(store.get().is_none(), "and nothing is saved yet");
 }
-}
-
 
 /// Fork 2419ce100: in a chat (a single-document host) the Quick Access badges number the buttons
 /// the toolbar shows, so Alt, 1 is Undo there, not the Save the chat leaves out.

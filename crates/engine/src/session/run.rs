@@ -81,7 +81,7 @@ impl Session {
     /// it was; a panic inside a command becomes an error.
     pub fn run(&mut self, id: &str, params: &Value) -> Result<Value, CmdError> {
         // Shared editing: Undo and Redo of the shared document are the host's (`journal`).
-        let top = self.run_depth == 0 && self.journal.is_some();
+        let top = self.journal_depth == 0 && self.journal.is_some();
         if top && matches!(id, "edit.undo" | "edit.redo" | "edit.undoTo") {
             let edit = Edit {
                 id: id.to_string(),
@@ -113,12 +113,12 @@ impl Session {
         let painter = (top && id == "edit.pasteFormat")
             .then(|| self.painter.clone().or_else(|| self.copied_format.clone().map(|(c, p)| (c, p, true))))
             .flatten();
-        self.run_depth += 1;
+        self.journal_depth += 1;
         // `run_inner` catches a command's panic; this also covers its own bookkeeping, so the
         // depth and the clock are always put back.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_inner(id, params)))
             .unwrap_or_else(|_| Err(CmdError::Failed(format!("{id} panicked"))));
-        self.run_depth -= 1;
+        self.journal_depth -= 1;
         // A command that changed the document, marked so or not (opening a file).
         if let (Some(before), Ok(_)) = (before, &result)
             && (self.registry.get(id).is_some_and(|s| s.mutates) || self.rev != rev)

@@ -1463,17 +1463,17 @@ fn in_a_chat_export_has_print_markup_and_no_community_link() {
     let mut a = chat_app(&Arc::new(ScriptedFiles::new().in_browser()));
     a.run("ui.backstage", json!({"value": true, "page": "export"})).unwrap();
     let mut h = harness(a, egui::vec2(1440.0, 900.0));
-    assert!(h.query_by_label("Print Markup").is_some(), "a chat's Export lacks Print Markup");
-    assert!(h.query_by_label("Discord community").is_none(), "File links to Discord in a chat");
+    assert!(h.query_all_by_label("Print Markup").next().is_some(), "a chat's Export lacks Print Markup");
+    assert!(h.query_all_by_label("Discord community").next().is_none(), "File links to Discord in a chat");
     h.state_mut().run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
     h.run_steps(4);
-    assert!(h.query_by_label("Show the community button in the title bar").is_none(), "Options offers the Discord button in a chat");
+    assert!(h.query_all_by_label("Show the community button in the title bar").next().is_none(), "Options offers the Discord button in a chat");
 
     let mut h = file_page(new_app(), "export");
-    assert!(h.query_by_label("Print Markup").is_none(), "the desktop Export page has no Print Markup box");
+    assert!(h.query_all_by_label("Print Markup").next().is_none(), "the desktop Export page has no Print Markup box");
     h.state_mut().run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
     h.run_steps(4);
-    assert!(h.query_by_label("Show the community button in the title bar").is_some());
+    assert!(h.query_all_by_label("Show the community button in the title bar").next().is_some());
 }
 
 /// Fork 572baa58f: on a phone, Options has no page list beside the settings (its pages are cards
@@ -1483,9 +1483,12 @@ fn a_phone_shows_options_in_one_column_and_export_fits() {
     let mut a = chat_app(&Arc::new(ScriptedFiles::new().in_browser()));
     a.run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
     let mut h = harness(a, egui::vec2(390.0, 844.0));
-    let setting = h.get_by_label("Show the mini toolbar when text is selected").rect();
-    assert!(setting.max.x <= 390.0, "General's settings leave the screen: {setting:?}");
-    assert!(h.query_by_label("Pages").is_none(), "the page list is beside the settings on a phone");
+    let setting: Vec<egui::Rect> = h.query_all_by_label("Show the mini toolbar when text is selected").map(|n| n.rect()).collect();
+    assert!(!setting.is_empty(), "General's settings show");
+    for r in setting {
+        assert!(r.max.x <= 390.0, "General's settings leave the screen: {r:?}");
+    }
+    assert!(h.query_all_by_label("Pages").next().is_none(), "the page list is beside the settings on a phone");
     h.state_mut().run("ui.backstage", json!({"value": true, "page": "export"})).unwrap();
     h.run_steps(4);
     let pdf: Vec<egui::Rect> = h.query_all_by_label_contains("PDF").map(|n| n.rect()).collect();
@@ -1497,7 +1500,7 @@ fn a_phone_shows_options_in_one_column_and_export_fits() {
     let mut a = chat_app(&Arc::new(ScriptedFiles::new().in_browser()));
     a.run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
     let h = harness(a, egui::vec2(1440.0, 900.0));
-    assert!(h.query_by_label("Pages").is_some(), "the page list is gone on a wide window");
+    assert!(h.query_all_by_label("Pages").next().is_some(), "the page list is gone on a wide window");
 }
 
 /// Fork 6c884631c: a copy sent to the chat counts as saved only once the messenger took it. A send

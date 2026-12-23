@@ -483,7 +483,8 @@ impl Rng {
 fn every_member_starts_from_the_same_blank_document() {
     let mut a = peer(1, "Ann");
     // Ann's session started on her region's paper.
-    a.0.doc = wordcraft_engine::blank_document(&wordcraft_engine::Region::from_tag("de-DE"));
+    a.0.system_region = wordcraft_engine::Region::from_tag("de-DE");
+    a.0.doc = a.0.normal_document();
     at(&mut a.0, 0, 0);
     run(&mut a.0, "text.insert", json!({"text": "Hallo"}));
     let mut b = peer(2, "Bo");

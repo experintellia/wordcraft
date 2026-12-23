@@ -209,7 +209,7 @@ impl Session {
             untitled_count: 1,
             journal: None,
             host_history: None,
-            run_depth: 0,
+            journal_depth: 0,
         }
     }
 }

@@ -98,7 +98,7 @@ pub struct Op {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cb: Option<Fragment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    fp: Option<(CharProps, ParaProps, bool)>,
+    fp: Option<(CharProps, Option<ParaProps>, bool)>,
     /// The selection's anchor and focus as the characters just before them ([`ids`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     y: Option<[Option<ids::Id>; 2]>,

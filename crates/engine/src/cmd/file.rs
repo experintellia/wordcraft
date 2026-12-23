@@ -592,14 +592,14 @@ fn save_as(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 fn radio_copy_is_open_file(open: &std::path::Path, output: &std::path::Path) -> bool {
-    if open == output {
-        return true;
-    }
+    // The same file by another path (the browser has no file system to ask).
     #[cfg(not(target_arch = "wasm32"))]
-    if let (Ok(open), Ok(output)) = (open.canonicalize(), output.canonicalize()) {
+    if open != output
+        && let (Ok(open), Ok(output)) = (open.canonicalize(), output.canonicalize())
+    {
         return open == output;
     }
-    false
+    open == output
 }
 
 /// Guard a radio conversion before either the native or browser save mutates session state.
