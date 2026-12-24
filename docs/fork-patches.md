@@ -88,6 +88,12 @@ commit. Every fix above kept its behaviour and its test; what changed:
   `touch_typing::a_swipe_turns_the_page_in_read_mode` covers it.
 - Upstream's `Session::run_depth` counts dispatches for the Normal template queue; the journal's
   own top-level counter is `journal_depth`, so neither changes what the other sees.
+- The Dec 8 port lost two phone fits of c38184e46 that no test covered: no rulers on a phone, and
+  a narrower File menu (so Options and Info aren't cut off). Both are back, and
+  `backstage::tests::a_phone_keeps_dialogs_and_the_file_pages_on_screen` now checks them.
+- On a touch screen, a text field focused without a tap (the phone's Font group focuses its size
+  box) asks for no keyboard until it is tapped:
+  `touch_typing::a_text_field_focused_without_a_tap_leaves_the_keyboard_down`.
 - New guard: `collab::tests::every_saved_field_travels` fails when the document gains a saved field
   that shared editing doesn't send. It replaces the compile-time field list in `patch.rs`, which a
   private field upstream added to `Document` made unable to catch anything.

@@ -223,7 +223,9 @@ impl egui::Plugin for ImeGatePlugin {
             return;
         }
         match ime.clone() {
-            Some(_) if gate.page_focused && !up => *ime = None,
+            // Until a tap (or a key) brought the keyboard up, nothing asks for it: not the page, nor a
+            // field focused without a tap (a popup's first field).
+            Some(_) if !up => *ime = None,
             Some(page) if gate.page_focused => self.held = HeldIme { ime: Some(page), kept: 0 },
             // Another field took the keyboard.
             Some(_) => self.held = HeldIme::default(),

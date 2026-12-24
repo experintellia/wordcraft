@@ -1450,9 +1450,18 @@ fn a_phone_keeps_dialogs_and_the_file_pages_on_screen() {
     }
     h.run_steps(4);
     assert!(h.query_all_by_label("Home").next().is_some(), "no Home tab on a phone");
+    assert!(h.state().session.view.ruler, "the rulers are on");
+    assert!(h.query_all_by_label_contains("Rulers").next().is_none(), "a phone shows no rulers");
     h.state_mut().run("ui.backstage", json!({"value": true, "page": "info"})).unwrap();
     h.run_steps(4);
-    assert!(h.query_by_label("Replace with File…").is_some());
+    let replace = h.query_all_by_label("Replace with File…").next().map(|n| n.rect()).expect("Replace with File…");
+    // The File menu leaves the page most of the screen.
+    assert!(replace.right() < w * 0.45, "the File menu takes {} of {w} points", replace.right());
+
+    // A wide window keeps the rulers.
+    let mut h = harness(chat_app(&Arc::new(ScriptedFiles::new().in_browser())), egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    assert!(h.query_all_by_label_contains("Rulers").next().is_some(), "a wide window shows the rulers");
 }
 
 /// Fork 572baa58f: in a chat, Export carries the Print Markup box (there is no Print page), and

@@ -1022,3 +1022,29 @@ fn every_text_field_shown_is_a_text_zone() {
         }
     }
 }
+
+#[test]
+fn a_text_field_focused_without_a_tap_leaves_the_keyboard_down() {
+    // A popup focuses its first field by itself (the phone's Font group, its size box): with the
+    // keyboard down, that asks for no keyboard until the field is tapped.
+    let mut h = harness(true);
+    h.state_mut().run("view.navigationPane", json!({"value": true})).unwrap();
+    h.frames(3);
+    let (text, pages) = zones(&mut h);
+    let field = text.into_iter().find(|z| !pages.contains(z)).expect("the Navigation pane's search box");
+    assert!(wordcraft_ui_egui::tap_text_zone(&h.ctx, field.center()).is_some());
+    h.frames(2);
+    let id = h.ctx.memory(|m| m.focused()).expect("the tapped field has the focus");
+    wordcraft_ui_egui::set_keyboard_up(&h.ctx, false);
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    h.frames(MAX_HOLD_FRAMES);
+    assert_eq!(h.ctx.memory(|m| m.focused()), Some(id), "the field keeps the focus");
+    assert!(!ime(&h), "no keyboard for a field nobody tapped");
+    // A tap on it brings the keyboard up.
+    assert!(wordcraft_ui_egui::tap_text_zone(&h.ctx, field.center()).is_some());
+    h.frames(2);
+    assert!(ime(&h));
+}
+
+/// More frames than a tap's hold of the text input lasts.
+const MAX_HOLD_FRAMES: usize = 6;

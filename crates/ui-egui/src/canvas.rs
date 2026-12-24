@@ -940,9 +940,11 @@ fn show_pages(app: &mut WordApp, ui: &mut Ui, layout: &Arc<DocLayout>, full: Rec
     let selected = selection_page_rects(app, layout);
     let areas = mark_areas(app, layout, &selected);
     let bodies = app.canvas.cached_page_bodies(layout);
+    // A phone's screen has no room for rulers.
     let show_rulers = app.session.view.ruler
         && app.session.view.mode == wordcraft_layout::ViewMode::Print
-        && crate::chrome::Screen::of(&app.session.view) == crate::chrome::Screen::Normal;
+        && crate::chrome::Screen::of(&app.session.view) == crate::chrome::Screen::Normal
+        && !crate::narrow(ui.ctx());
     let options =
         LayoutOptions { markup: f64::from(markup_width(app)), min_columns: if app.session.view.multi_page { 2 } else { 1 }, ..LayoutOptions::WORD };
     let paper = DataColor::new(paper_color(app));
