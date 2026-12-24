@@ -138,3 +138,4 @@ wordcraft-ui-egui touch_typing::a_ribbon_button_keeps_the_keyboard_up_while_it_i
 wordcraft-web collab::tests::every_saved_field_travels
 # Found by the emulated .xdc test (Dec 2026): a field focused without a tap asks for no keyboard
 wordcraft-ui-egui touch_typing::a_text_field_focused_without_a_tap_leaves_the_keyboard_down
+wordcraft-ui-egui touch_typing::a_tap_that_reaches_a_text_field_brings_the_keyboard_up

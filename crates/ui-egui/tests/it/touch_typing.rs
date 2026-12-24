@@ -1048,3 +1048,22 @@ fn a_text_field_focused_without_a_tap_leaves_the_keyboard_down() {
 
 /// More frames than a tap's hold of the text input lasts.
 const MAX_HOLD_FRAMES: usize = 6;
+
+#[test]
+fn a_tap_that_reaches_a_text_field_brings_the_keyboard_up() {
+    // The shell's input stood aside (or the field is no zone): the tap reaches the field itself.
+    let mut h = harness(true);
+    h.state_mut().run("view.navigationPane", json!({"value": true})).unwrap();
+    h.frames(3);
+    let (text, pages) = zones(&mut h);
+    let field = text.into_iter().find(|z| !pages.contains(z)).expect("the Navigation pane's search box");
+    assert!(!wordcraft_ui_egui::keyboard_up(&h.ctx));
+    let p = field.center();
+    h.event(egui::Event::PointerMoved(p));
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.frames(3);
+    let focused = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).map(|r| r.interact_rect);
+    assert_eq!(focused, Some(field), "the tapped field has the focus");
+    assert!(ime(&h), "a tap on a field brings the keyboard up");
+}

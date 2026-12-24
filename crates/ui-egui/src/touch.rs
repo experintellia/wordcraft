@@ -202,6 +202,8 @@ pub(crate) fn end_pass(ctx: &egui::Context, page_focused: bool) {
 #[derive(Default)]
 struct ImeGatePlugin {
     held: HeldIme,
+    /// Where a finger or a mouse last lifted, and the passes since.
+    lifted: Option<(egui::Pos2, u32)>,
 }
 
 impl egui::Plugin for ImeGatePlugin {
@@ -214,6 +216,21 @@ impl egui::Plugin for ImeGatePlugin {
             return;
         }
         let gate: ImeGate = ctx.data(|d| d.get_temp(egui::Id::unique(GATE))).unwrap_or_default();
+        let released = ctx.input(|i| if i.pointer.any_released() { i.pointer.interact_pos() } else { None });
+        self.lifted = released.map(|p| (p, 0)).or_else(|| self.lifted.map(|(p, n)| (p, n.saturating_add(1))));
+        // A text field the finger just lifted on took the focus: that tap asks for the keyboard. A field
+        // focused any other way (a popup's first field) doesn't.
+        let tapped_field = !gate.page_focused
+            && self.lifted.is_some_and(|(p, n)| {
+                n <= MAX_KEPT && ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|r| r.interact_rect.contains(p))
+            });
+        if output.platform_output.ime.is_some() && tapped_field {
+            // One tap brings the keyboard up once.
+            self.lifted = None;
+            if !keyboard_up(ctx) {
+                set_keyboard_up(ctx, true);
+            }
+        }
         let up = keyboard_up(ctx);
         let ime = &mut output.platform_output.ime;
         let hold = ctx.data_mut(|d| d.remove_temp::<Option<TapHold>>(egui::Id::unique(TAP_HOLD))).flatten();

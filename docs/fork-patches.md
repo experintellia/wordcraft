@@ -93,7 +93,9 @@ commit. Every fix above kept its behaviour and its test; what changed:
   `backstage::tests::a_phone_keeps_dialogs_and_the_file_pages_on_screen` now checks them.
 - On a touch screen, a text field focused without a tap (the phone's Font group focuses its size
   box) asks for no keyboard until it is tapped:
-  `touch_typing::a_text_field_focused_without_a_tap_leaves_the_keyboard_down`.
+  `touch_typing::a_text_field_focused_without_a_tap_leaves_the_keyboard_down`. A tap that lands on
+  the field itself (not on the shell's input) still brings the keyboard up:
+  `touch_typing::a_tap_that_reaches_a_text_field_brings_the_keyboard_up`.
 - New guard: `collab::tests::every_saved_field_travels` fails when the document gains a saved field
   that shared editing doesn't send. It replaces the compile-time field list in `patch.rs`, which a
   private field upstream added to `Document` made unable to catch anything.
