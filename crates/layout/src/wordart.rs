@@ -14,23 +14,13 @@ use wordcraft_doc::wordart::{TextEffects, TextFill, TextOutline, TextWarp};
 use wordcraft_fonts::FaceRef;
 use wordcraft_geom::Rect;
 
-/// How a layer is painted.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ArtPaint {
-    Solid(Rgb, f32),
-    /// A linear gradient from `p0` to `p1` (page points); stops are (offset 0..1, colour, opacity).
-    Linear {
-        p0: (f32, f32),
-        p1: (f32, f32),
-        stops: Vec<(f32, Rgb, f32)>,
-    },
-}
+use crate::display::Paint;
 
 /// One fill (`stroke: None`) or stroke (its width, points) of a path.
 #[derive(Clone, Debug)]
 pub struct ArtLayer {
     pub path: BezPath,
-    pub paint: ArtPaint,
+    pub paint: Paint,
     pub stroke: Option<f32>,
     /// The letters themselves (fill, outline), not a shadow, glow or reflection of them: a dark
     /// page inks these against the text's background.
@@ -73,10 +63,10 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
     let Some(b) = bbox(path) else { return Vec::new() };
     let mut out = Vec::new();
     let fill = fx.fill.clone().unwrap_or(TextFill::Solid { color, transparency: 0.0 });
-    let fill_paint = |path: &BezPath| -> Option<ArtPaint> {
+    let fill_paint = |path: &BezPath| -> Option<Paint> {
         match &fill {
             TextFill::None => None,
-            TextFill::Solid { color, transparency } => Some(ArtPaint::Solid(*color, alpha * (1.0 - transparency / 100.0))),
+            TextFill::Solid { color, transparency } => Some(Paint::Solid(*color, alpha * (1.0 - transparency / 100.0))),
             TextFill::Gradient { stops, angle } => {
                 let b = bbox(path)?;
                 let (s, c) = (f64::from(*angle).to_radians().sin(), f64::from(*angle).to_radians().cos());
@@ -84,7 +74,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
                 let ctr = b.center();
                 let p0 = ((ctr.x - d * c) as f32, (ctr.y - d * s) as f32);
                 let p1 = ((ctr.x + d * c) as f32, (ctr.y + d * s) as f32);
-                Some(ArtPaint::Linear {
+                Some(Paint::Linear {
                     p0,
                     p1,
                     stops: stops.iter().map(|g| (g.pos / 100.0, g.color, alpha * (1.0 - g.transparency / 100.0))).collect(),
@@ -106,7 +96,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
         let a = alpha * (1.0 - r.transparency / 100.0);
         out.push(ArtLayer {
             path: mirror,
-            paint: ArtPaint::Linear { p0: (x, top), p1: (x, bottom), stops: vec![(0.0, ink, a), (1.0, ink, 0.0)] },
+            paint: Paint::Linear { p0: (x, top), p1: (x, bottom), stops: vec![(0.0, ink, a), (1.0, ink, 0.0)] },
             stroke: None,
             letters: false,
         });
@@ -115,7 +105,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
         let (dx, dy) = sh.offset();
         let moved = Affine::translate((f64::from(dx), f64::from(dy))) * path.clone();
         for (g, a) in wordcraft_doc::effects::bands(0.0, sh.blur / 2.0, sh.opacity() * alpha) {
-            let paint = ArtPaint::Solid(sh.color, a);
+            let paint = Paint::Solid(sh.color, a);
             out.push(ArtLayer { path: moved.clone(), paint: paint.clone(), stroke: None, letters: false });
             if g > 0.05 {
                 out.push(ArtLayer { path: moved.clone(), paint, stroke: Some(2.0 * g), letters: false });
@@ -125,7 +115,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
     if let Some(gl) = fx.glow {
         for (g, a) in wordcraft_doc::effects::bands(0.0, gl.size, gl.opacity() * alpha) {
             if g > 0.05 {
-                out.push(ArtLayer { path: path.clone(), paint: ArtPaint::Solid(gl.color, a), stroke: Some(2.0 * g), letters: false });
+                out.push(ArtLayer { path: path.clone(), paint: Paint::Solid(gl.color, a), stroke: Some(2.0 * g), letters: false });
             }
         }
     }
@@ -133,7 +123,7 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
         out.push(ArtLayer { path: path.clone(), paint: p, stroke: None, letters: true });
     }
     if let Some((c, w, a)) = outline {
-        out.push(ArtLayer { path: path.clone(), paint: ArtPaint::Solid(c, a), stroke: Some(w), letters: true });
+        out.push(ArtLayer { path: path.clone(), paint: Paint::Solid(c, a), stroke: Some(w), letters: true });
     }
     out
 }
@@ -141,10 +131,12 @@ pub fn art_layers(path: &BezPath, fx: &TextEffects, color: Rgb, alpha: f32) -> V
 /// The effects a run is drawn with: its WordArt effects on top of the legacy font effects
 /// (`w:outline`, `w:shadow`, `w:emboss`, `w:imprint`, ECMA-376 §17.3.2), as Word's PDFs draw
 /// them: hollow letters outlined in `color`; a sharp grey copy behind, down-right (shadow,
-/// emboss) or up-left (imprint). `None`: plain text.
-pub fn run_effects(rc: &ResolvedChar, color: Rgb) -> Option<TextEffects> {
+/// emboss) or up-left (imprint). `None`: plain text. Without `wordart` (tracked text shown in
+/// revision colours) only the legacy effects apply.
+pub fn run_effects(rc: &ResolvedChar, color: Rgb, wordart: bool) -> Option<TextEffects> {
+    let w14 = rc.text_effects.as_deref().filter(|_| wordart);
     if !(rc.outline || rc.shadow || rc.emboss || rc.engrave) {
-        return rc.text_effects.as_deref().cloned();
+        return w14.cloned();
     }
     let mut fx = TextEffects::default();
     if rc.outline {
@@ -156,7 +148,7 @@ pub fn run_effects(rc: &ResolvedChar, color: Rgb) -> Option<TextEffects> {
         let angle = if rc.engrave { 225.0 } else { 45.0 };
         fx.shadow = Some(Shadow { color: Rgb(128, 128, 128), transparency: 0.0, blur: 0.0, distance, angle, rot_with_shape: false });
     }
-    if let Some(w) = &rc.text_effects {
+    if let Some(w) = w14 {
         fx.overlay(w);
     }
     Some(fx)
@@ -346,6 +338,7 @@ mod tests {
 
     #[test]
     fn arch_baselines_lie_on_the_arc() {
+        crate::test_fonts();
         let frame = Rect::new(10.0, 20.0, 200.0, 100.0);
         let w = Warp::new(&TextWarp::new("textArchUp").unwrap(), frame, 0.25).unwrap();
         let (cx, cy, rx, ry) = (110.0, 70.0, 100.0, 50.0);
@@ -373,15 +366,16 @@ mod tests {
     /// #2534: the legacy font effects become text effects, under any WordArt effects.
     #[test]
     fn legacy_font_effects_are_drawn_as_text_effects() {
+        crate::test_fonts();
         use wordcraft_doc::CharProps;
         let rc = |c: CharProps| wordcraft_doc::styles::StyleSheet::default().resolve_char(None, &CharProps { size: Some(20.0), ..c });
         let red = Rgb(200, 0, 0);
-        assert_eq!(run_effects(&rc(CharProps::default()), red), None);
-        let o = run_effects(&rc(CharProps { outline: Some(true), ..Default::default() }), red).unwrap();
+        assert_eq!(run_effects(&rc(CharProps::default()), red, true), None);
+        let o = run_effects(&rc(CharProps { outline: Some(true), ..Default::default() }), red, true).unwrap();
         assert_eq!(o.fill, Some(TextFill::None));
         assert_eq!(o.outline.and_then(|l| l.color), Some(red));
         assert!(o.shadow.is_none());
-        let off = |c: CharProps| run_effects(&rc(c), red).and_then(|f| f.shadow).map(|s| s.offset()).unwrap();
+        let off = |c: CharProps| run_effects(&rc(c), red, true).and_then(|f| f.shadow).map(|s| s.offset()).unwrap();
         let (sx, sy) = off(CharProps { shadow: Some(true), ..Default::default() });
         assert!(sx > 0.5 && sy > 0.5, "down-right {sx} {sy}");
         assert_eq!(off(CharProps { emboss: Some(true), ..Default::default() }), (sx, sy));
@@ -390,8 +384,15 @@ mod tests {
         // WordArt effects win over the legacy ones.
         let fill = TextFill::Solid { color: red, transparency: 0.0 };
         let fx = TextEffects { fill: Some(fill.clone()), ..Default::default() };
-        let both = run_effects(&rc(CharProps { outline: Some(true), text_effects: Some(Box::new(fx)), ..Default::default() }), red).unwrap();
-        assert_eq!(both.fill, Some(fill));
+        let both = run_effects(&rc(CharProps { outline: Some(true), text_effects: Some(Box::new(fx)), ..Default::default() }), red, true).unwrap();
+        assert_eq!(both.fill, Some(fill.clone()));
+        // Tracked text in revision colours drops the WordArt effects but keeps the legacy ones.
+        let wa = TextEffects { fill: Some(fill.clone()), ..Default::default() };
+        let tracked =
+            run_effects(&rc(CharProps { outline: Some(true), text_effects: Some(Box::new(wa.clone())), ..Default::default() }), red, false).unwrap();
+        assert_eq!(tracked.fill, Some(TextFill::None));
+        assert_eq!(tracked.outline.and_then(|l| l.color), Some(red));
+        assert_eq!(run_effects(&rc(CharProps { text_effects: Some(Box::new(wa)), ..Default::default() }), red, false), None);
         // Every layer is a plain fill or stroke of the letters.
         let mut p = BezPath::new();
         p.move_to((0.0, 0.0));
@@ -404,6 +405,7 @@ mod tests {
     /// #2534: synthetic bold widens the outline, or adds one in the fill's colour.
     #[test]
     fn embolden_widens_or_adds_the_outline() {
+        crate::test_fonts();
         let red = Rgb(200, 0, 0);
         let mut plain = TextEffects::default();
         embolden(&mut plain, red, 20.0);
@@ -428,11 +430,12 @@ mod tests {
     /// draws its glyphs plainly.
     #[test]
     fn effects_on_tracked_and_turned_text() {
+        crate::test_fonts();
         use crate::display::{DisplayOptions, Draw, InsertMark, page_display};
         use wordcraft_doc::props::TextDirection;
         use wordcraft_doc::{CharProps, Document, Paragraph, Revision, RevisionKind, para_block};
         let mut d = Document::new();
-        d.revisions.push(Revision { kind: RevisionKind::Insert, author: "Ada".into(), date: String::new(), move_name: None });
+        d.revisions.push(Revision { kind: RevisionKind::Insert, author: "Ada".into(), date: String::new(), move_name: None, date_utc: None });
         let cp = CharProps { outline: Some(true), size: Some(20.0), ins: Some(0), ..Default::default() };
         d.body = vec![para_block(Paragraph::with_text("Inserted", cp))];
         let mut opts = DisplayOptions { markup: true, ..Default::default() };
@@ -466,6 +469,7 @@ mod tests {
 
     #[test]
     fn flat_and_unknown_warps_draw_flat() {
+        crate::test_fonts();
         let frame = Rect::new(0.0, 0.0, 100.0, 50.0);
         assert!(Warp::new(&TextWarp::new("textPlain").unwrap(), frame, 0.2).is_none());
         assert!(Warp::new(&TextWarp::new("textCanUp").unwrap(), frame, 0.2).is_none());

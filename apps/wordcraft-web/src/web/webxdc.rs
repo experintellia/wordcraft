@@ -2,7 +2,7 @@
 //! `webxdc.js`, which sets `window.webxdc`. The app is then one document
 //! ([`Services::single_document`]): files come from the chat or the device through
 //! `webxdc.importFiles` (File › Replace with File…, Insert › Pictures), and Save As and Export
-//! hand a copy to the chat through `webxdc.sendToChat`. There is no printing (the messenger's
+//! hand a copy to the chat through `webxdc.sendToChat` ([`XdcFiles`], the host's files). There is no printing (the messenger's
 //! sandbox has no print dialog) and no added fonts: every member lays the text out with the
 //! fonts bundled in the app.
 //!
@@ -14,7 +14,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use craft::host::{FileError, Files, PendingPick, PickId, PickKind, PickRequest, Picked, WriteIntent};
+use craft::platform::browser_files::BrowserFiles;
 
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
 use serde::{Deserialize, Serialize};
@@ -22,9 +27,8 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wordcraft_engine::cmd::insert::{base64_decode, base64_encode};
 use wordcraft_engine::{Selection, Session};
-use wordcraft_ui_egui::async_saves::SaveOutcome;
 use wordcraft_ui_egui::peers::Peer;
-use wordcraft_ui_egui::{Inbox, Services, WordApp};
+use wordcraft_ui_egui::{Services, WordApp};
 
 use crate::collab::Collab;
 
@@ -71,72 +75,179 @@ pub fn chat_name(api: &JsValue, session: &mut Session) {
     }
 }
 
-/// Fits `services` to the messenger and names the user after their chat name.
-pub fn host(api: &JsValue, session: &mut Session, services: &mut Services, inbox: Inbox, ctx: egui::Context) {
-    chat_name(api, session);
-    let repaint = ctx.clone();
-    let import = api.clone();
-    services.open_async = Some(Box::new(move |purpose: &str| {
-        let exts = match purpose {
-            // No WebP or TIFF decoders in this build (`more-images`).
-            "picture" => &["png", "jpg", "jpeg", "gif", "bmp", "wmf", "emf"],
-            "recipients" => super::RECIPIENT_EXTS,
-            _ => super::DOC_EXTS,
-        };
-        let extensions: Array = exts.iter().map(|e| JsValue::from(format!(".{e}"))).collect();
-        let filter = object(&[("extensions", extensions.into()), ("multiple", false.into())]);
-        let (inbox, ctx) = (inbox.clone(), ctx.clone());
-        let Ok(promise) = call(&import, "importFiles", &[filter]).and_then(|p| p.dyn_into::<js_sys::Promise>()) else {
-            log::error!("webxdc.importFiles is unavailable");
-            return;
-        };
-        wasm_bindgen_futures::spawn_local(async move {
-            let files = match wasm_bindgen_futures::JsFuture::from(promise).await {
-                Ok(files) => Array::from(&files),
-                Err(e) => return log::error!("couldn't import a file: {e:?}"),
-            };
-            for file in files.iter().filter_map(|f| f.dyn_into::<web_sys::File>().ok()) {
-                match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
-                    Ok(buf) => inbox.lock().unwrap_or_else(|e| e.into_inner()).push((file.name(), Uint8Array::new(&buf).to_vec())),
-                    Err(e) => log::error!("couldn't read {}: {e:?}", file.name()),
-                }
-            }
-            ctx.request_repaint();
-        });
-    }));
-    let to_chat = api.clone();
-    // The copy counts as saved only once the messenger has taken it (#1315's tickets), so a send
-    // that fails or is cancelled leaves the document unsaved and Replace with File still asks.
-    let saves = services.async_saves.clone();
-    services.download = Some(Box::new(move |path: &str, bytes: &[u8]| {
-        let name = std::path::Path::new(path).file_name().map_or_else(|| "document.docx".into(), |n| n.to_string_lossy().to_string());
-        let file = object(&[("name", name.as_str().into()), ("base64", base64_encode(bytes).into())]);
-        let promise = call(&to_chat, "sendToChat", &[object(&[("file", file)])]).map_err(|e| format!("{e:?}"))?;
-        let Ok(promise) = promise.dyn_into::<js_sys::Promise>() else { return Ok(()) };
-        let ticket = saves.as_ref().map(|s| (s.clone(), s.start()));
-        let repaint = repaint.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            let outcome = match wasm_bindgen_futures::JsFuture::from(promise).await {
-                Ok(_) => SaveOutcome::Saved,
-                Err(e) => {
-                    log::warn!("couldn't send {name} to the chat: {e:?}");
-                    SaveOutcome::Failed(format!("{e:?}"))
-                }
-            };
-            if let Some((saves, ticket)) = ticket {
-                saves.finish(ticket, outcome);
-            }
-            repaint.request_repaint();
-        });
-        Ok(())
-    }));
+/// Fits `services` to the messenger: one document, no printing, no added fonts, and nothing lost
+/// by leaving (the chat keeps every edit).
+pub fn fit(services: &mut Services) {
     services.print = None;
     services.store_font = None;
     services.forget_font = None;
     services.load_system_fonts = None;
     services.single_document = true;
-    // The chat keeps every edit: nothing is lost by leaving.
     services.on_dirty = None;
+}
+
+thread_local! {
+    /// `window.webxdc`, for [`XdcFiles`] (the host's files are shared across threads by type, and
+    /// a `JsValue` is not; the web app has one thread).
+    static API: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+}
+
+/// The messenger's files: a pick imports from the chat or the device (`webxdc.importFiles`), and
+/// a save hands a copy to the chat (`webxdc.sendToChat`). The answer of either arrives once the
+/// messenger's promise settles; a copy counts as saved only once the messenger took it (#1315's
+/// tickets), so a send that fails or is cancelled leaves the document unsaved.
+pub struct XdcFiles {
+    /// Owns the id space (as `HostedFiles` does) and reads nothing else.
+    inner: Arc<BrowserFiles>,
+    answers: Arc<Mutex<HashMap<u64, Picked>>>,
+    /// Asked for and not yet answered: the oldest is the one the messenger shows.
+    waiting: Arc<Mutex<Vec<(u64, PickRequest)>>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl XdcFiles {
+    pub fn new(api: JsValue, inner: Arc<BrowserFiles>, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        API.with(|a| *a.borrow_mut() = Some(api));
+        Self { inner, answers: Arc::default(), waiting: Arc::default(), wake: Arc::new(wake) }
+    }
+
+    /// A fresh ticket from the inner files, which answer a Folder pick at once and show nothing.
+    fn ticket(&self) -> PickId {
+        let id = self.inner.pick(PickRequest::folder("webxdc"));
+        self.inner.forget(id);
+        id
+    }
+
+    /// Answers `id` with what `promise` settles to.
+    fn answer_later(&self, id: PickId, request: PickRequest, promise: Result<JsValue, JsValue>, settle: SettleFn) {
+        let (answers, waiting, wake) = (self.answers.clone(), self.waiting.clone(), self.wake.clone());
+        let answer = move |picked: Picked| {
+            lock(&waiting).retain(|(w, _)| *w != id.0);
+            lock(&answers).insert(id.0, picked);
+            wake();
+        };
+        let Some(promise) = promise.ok().and_then(|p| p.dyn_into::<js_sys::Promise>().ok()) else {
+            return answer(Picked::Unavailable("the messenger has no such call".into()));
+        };
+        lock(&self.waiting).push((id.0, request));
+        wasm_bindgen_futures::spawn_local(async move {
+            let settled = wasm_bindgen_futures::JsFuture::from(promise).await;
+            answer(settle(settled).await);
+        });
+    }
+}
+
+type SettleFn = Box<dyn FnOnce(Result<JsValue, JsValue>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Picked>>>>;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn api_call(method: &str, args: &[JsValue]) -> Result<JsValue, JsValue> {
+    API.with(|a| match a.borrow().as_ref() {
+        Some(api) => call(api, method, args),
+        None => Err("no webxdc".into()),
+    })
+}
+
+/// Largest file an import reads (as a host page's open allows).
+const MAX_IMPORT_BYTES: f64 = (512u32 << 20) as f64;
+
+impl Files for XdcFiles {
+    fn pick(&self, request: PickRequest) -> PickId {
+        let id = self.ticket();
+        if !matches!(request.kind, PickKind::Open | PickKind::OpenMany) {
+            lock(&self.answers).insert(id.0, Picked::Unavailable("a messenger offers no folders".into()));
+            return id;
+        }
+        let extensions: Array = request.filters.iter().flat_map(|f| f.extensions.iter()).map(|e| JsValue::from(format!(".{e}"))).collect();
+        let filter = object(&[("extensions", extensions.into()), ("multiple", false.into())]);
+        let promise = api_call("importFiles", &[filter]);
+        self.answer_later(
+            id,
+            request,
+            promise,
+            Box::new(|settled| {
+                Box::pin(async move {
+                    let files = match settled {
+                        Ok(files) => Array::from(&files),
+                        Err(e) => return Picked::Failed(format!("{e:?}")),
+                    };
+                    let mut read = Vec::new();
+                    for file in files.iter().filter_map(|f| f.dyn_into::<web_sys::File>().ok()) {
+                        if file.size() > MAX_IMPORT_BYTES {
+                            log::warn!("{} is over 512 MiB; not opened", file.name());
+                            continue;
+                        }
+                        match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
+                            Ok(buf) => read.push((file.name(), Uint8Array::new(&buf).to_vec())),
+                            Err(e) => log::error!("couldn't read {}: {e:?}", file.name()),
+                        }
+                    }
+                    if read.is_empty() { Picked::Cancelled } else { Picked::Contents(read) }
+                })
+            }),
+        );
+        id
+    }
+
+    fn take_answer(&self, id: PickId) -> Option<Picked> {
+        lock(&self.answers).remove(&id.0)
+    }
+
+    fn forget(&self, id: PickId) {
+        lock(&self.answers).remove(&id.0);
+        lock(&self.waiting).retain(|(w, _)| *w != id.0);
+    }
+
+    fn pending_pick(&self) -> Option<PendingPick> {
+        lock(&self.waiting).first().map(|(_, request)| PendingPick { request: request.clone(), sheet: false })
+    }
+
+    fn read(&self, path: &Path) -> Result<Vec<u8>, FileError> {
+        self.inner.read(path)
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8], intent: WriteIntent) -> Result<bool, FileError> {
+        self.inner.write(path, bytes, intent)
+    }
+
+    fn last_folder(&self, _purpose: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn save(&self, request: PickRequest, bytes: Vec<u8>) -> PickId {
+        let id = self.ticket();
+        let name = request.file_name.clone().unwrap_or_else(|| "Document.docx".into());
+        let file = object(&[("name", name.as_str().into()), ("base64", base64_encode(&bytes).into())]);
+        let promise = api_call("sendToChat", &[object(&[("file", file)])]);
+        self.answer_later(
+            id,
+            request,
+            promise,
+            Box::new(move |settled| {
+                Box::pin(async move {
+                    match settled {
+                        // The chat holds a copy; the document has no file of its own to go back to.
+                        Ok(_) => Picked::Downloaded(name),
+                        Err(e) => {
+                            log::warn!("couldn't send {name} to the chat: {e:?}");
+                            Picked::Failed(format!("{e:?}"))
+                        }
+                    }
+                })
+            }),
+        );
+        id
+    }
+
+    fn can_pick(&self) -> bool {
+        false
+    }
+
+    fn browser_saves(&self) -> bool {
+        true
+    }
 }
 
 /// Where a member is: their selection in the shared document.

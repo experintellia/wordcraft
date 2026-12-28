@@ -5,8 +5,10 @@ use egui::{Color32, Painter, Rect, Stroke, pos2, vec2};
 use wordcraft_engine::Selection;
 use wordcraft_layout::DocLayout;
 
+use craft::behavior::kurbo::Point;
+use craft::pages::ui::PlacedPage;
+
 use crate::WordApp;
-use crate::theme::medium;
 
 /// Another member: their name, a colour index ([`color`]) and their selection in this document.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,17 +30,18 @@ pub fn color(i: usize) -> Color32 {
         Color32::from_rgb(0x55, 0x6B, 0x2F),
         Color32::from_rgb(0x6D, 0x4C, 0x41),
     ];
-    PALETTE[i % PALETTE.len()]
+    PALETTE.get(i % PALETTE.len()).copied().unwrap_or(Color32::GRAY)
 }
 
-/// Paints each peer on the pages at `rects` (screen rects of the laid-out pages).
-pub fn paint(app: &WordApp, painter: &Painter, layout: &DocLayout, rects: &[Rect], scale: f32) {
+/// Paints each peer on the placed `pages` (the page view's pages this pass).
+pub fn paint(app: &WordApp, ui: &egui::Ui, layout: &DocLayout, pages: &[PlacedPage]) {
+    let painter: &Painter = ui.painter();
     let doc = &app.session.doc;
     let hint = app.session.page_hint;
     let to_screen = |pi: usize, x: f32, y: f32| -> Option<(egui::Pos2, f32)> {
-        let pr = rects.get(pi)?;
-        let s = layout.pages.get(pi).map_or(scale, |page| crate::canvas::page_screen_scale(*pr, page, scale));
-        Some((pos2(pr.min.x + x * s, pr.min.y + y * s), s))
+        let placed = pages.iter().find(|p| p.page == pi)?;
+        let p = placed.to_screen(Point::new(f64::from(x), f64::from(y)));
+        Some((pos2(p.x, p.y), placed.scale as f32))
     };
     for peer in &app.peers {
         let c = color(peer.color);
@@ -57,7 +60,7 @@ pub fn paint(app: &WordApp, painter: &Painter, layout: &DocLayout, rects: &[Rect
         let bottom = top + vec2(0.0, caret.height * s);
         painter.line_segment([top, bottom], Stroke::new(2.0, c));
         // The name in a small tag above the caret.
-        let galley = painter.layout_no_wrap(peer.name.clone(), medium(10.5), Color32::WHITE);
+        let galley = painter.layout_no_wrap(peer.name.chars().take(80).collect(), egui::FontId::proportional(10.5), Color32::WHITE);
         let tag = Rect::from_min_size(top - vec2(1.0, galley.size().y + 2.0), galley.size() + vec2(6.0, 2.0));
         painter.rect_filled(tag, 2.0, c);
         painter.galley(tag.min + vec2(3.0, 1.0), galley, Color32::WHITE);
@@ -78,7 +81,7 @@ mod tests {
             Peer { name: "Ann".into(), color: 0, sel: Selection { anchor: Pos::body(0, 0), focus: Pos::body(0, 6) } },
             Peer { name: "X".repeat(500), color: usize::MAX, sel: Selection { anchor: far.clone(), focus: far } },
         ];
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(
             |ui, app: &mut WordApp| {
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);

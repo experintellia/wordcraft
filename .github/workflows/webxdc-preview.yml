@@ -44,6 +44,9 @@ jobs:
           mkdir -p dist-xdc
           cp "$DIST/wordcraft-$VERSION.xdc" dist-xdc/wordcraft.xdc
 
+      - name: Check the .xdc (packaging/webxdc/check-xdc.sh)
+        run: packaging/webxdc/check-xdc.sh dist-xdc/wordcraft.xdc wordcraft
+
       - name: Upload preview .xdc artifact
         id: upload_xdc
         uses: actions/upload-artifact@v4
