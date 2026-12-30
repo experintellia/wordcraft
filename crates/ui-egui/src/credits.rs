@@ -65,8 +65,11 @@ pub fn credits() -> Credits {
     Credits::new(contributors, models, TOTAL_COMMITS)
 }
 
-/// The About tab's contents: name, blurb, version and build, and the project links in the old About's order (site,
-/// Discord, source), one to a line. A Nightly window names its channel, its exact feed version
+const UPSTREAM_URL: &str = "https://github.com/storytold/wordcraft";
+const FORK_URL: &str = "https://github.com/experintellia/wordcraft";
+
+/// The About tab's contents: name, blurb, version and build, and the project links (upstream, this fork), one to a
+/// line. A Nightly window names its channel, its exact feed version
 /// and commit, and offers a link to report a problem.
 pub fn about_info() -> AboutInfo {
     about_info_for(crate::os_window::identity(), option_env!("WORDCRAFT_BUILD_SHA"))
@@ -81,7 +84,8 @@ fn about_text(identity: crate::os_window::LaunchIdentity, commit: Option<&str>) 
             let commit = commit.filter(|value| !value.is_empty()).unwrap_or("unavailable");
             (
                 crate::os_window::name_for(identity).to_string(),
-                "A free, open-source word processor written from scratch in Rust.\nPart of the Crafting Apps from the ArtCraft team.".to_string(),
+                "Unofficial webxdc port, based on WordCraft by the ArtCraft team.\nA free, open-source word processor written from scratch in Rust."
+                    .to_string(),
                 format!("{version}\nCommit: {commit}"),
             )
         }
@@ -91,8 +95,13 @@ fn about_text(identity: crate::os_window::LaunchIdentity, commit: Option<&str>) 
             let version = crate::i18n::fmt(tl!("{version} ({build})"), &[("version", env!("CARGO_PKG_VERSION")), ("build", build)]);
             (
                 tl!("WordCraft").to_string(),
-                tl!("A free, open-source word processor written from scratch in Rust.\nPart of the Crafting Apps from the ArtCraft team.")
-                    .to_string(),
+                // The plain-text wording upstream's brand licence allows a modified version. No catalog has it, so it
+                // reads in English everywhere; the second line keeps its translations (build.rs, `unbranded`).
+                format!(
+                    "{}\n{}",
+                    tl!("Unofficial webxdc port, based on WordCraft by the ArtCraft team."),
+                    tl!("A free, open-source word processor written from scratch in Rust.")
+                ),
                 version.to_string(),
             )
         }
@@ -104,19 +113,17 @@ fn about_info_for(identity: crate::os_window::LaunchIdentity, commit: Option<&st
     if identity == crate::os_window::LaunchIdentity::NightlyV1 {
         return AboutInfo::new(name, blurb, version)
             .links([
-                AboutLink::new("getartcraft.com/apps/wordcraft".to_string(), "https://getartcraft.com/apps/wordcraft"),
-                AboutLink::new("Join us on Discord: discord.gg/artcraft".to_string(), "https://discord.gg/artcraft"),
-                AboutLink::new("Source code: github.com/storytold/wordcraft".to_string(), "https://github.com/storytold/wordcraft"),
+                AboutLink::new("Original WordCraft: github.com/storytold/wordcraft".to_string(), UPSTREAM_URL),
+                AboutLink::new("This port, source code and feedback: github.com/experintellia/wordcraft".to_string(), FORK_URL),
                 // Opens only after a click; nothing is collected or sent automatically.
-                AboutLink::new("Report a problem".to_string(), "https://github.com/storytold/wordcraft/issues"),
+                AboutLink::new("Report a problem".to_string(), "https://github.com/experintellia/wordcraft/issues"),
             ])
             .built_with("MIT OR Apache-2.0. Copyright (c) 2026 ArtCraft Team and the WordCraft contributors.".to_string());
     }
     AboutInfo::new(name, blurb, version)
         .links([
-            AboutLink::new(tl!("getartcraft.com/apps/wordcraft").to_string(), "https://getartcraft.com/apps/wordcraft"),
-            AboutLink::new(tl!("Join us on Discord: discord.gg/artcraft").to_string(), "https://discord.gg/artcraft"),
-            AboutLink::new(tl!("Source code: github.com/storytold/wordcraft").to_string(), "https://github.com/storytold/wordcraft"),
+            AboutLink::new(tl!("Original WordCraft: github.com/storytold/wordcraft").to_string(), UPSTREAM_URL),
+            AboutLink::new(tl!("This port, source code and feedback: github.com/experintellia/wordcraft").to_string(), FORK_URL),
         ])
         .built_with(tl!("MIT OR Apache-2.0. Copyright (c) 2026 ArtCraft Team and the WordCraft contributors.").to_string())
 }
@@ -126,6 +133,23 @@ fn about_info_for(identity: crate::os_window::LaunchIdentity, commit: Option<&st
 pub(crate) fn about(tab: AboutTab) -> HostedAbout {
     // PLAN: assumed `HostedAbout::layout(self, AboutLayout) -> Self` (look-dialogs-b framework fix)
     HostedAbout::new(about_info(), credits()).app_tab(language_data_tab()).tab(tab).layout(AboutLayout::Listed)
+}
+
+/// Upstream's brand licence: a modified version says in plain text what it is based on and doesn't present itself as an
+/// ArtCraft product. In every embedded language.
+#[cfg(test)]
+mod unbranded_tests {
+    #[test]
+    fn about_credits_upstream_and_carries_no_artcraft_links_in_any_language() {
+        for lang in crate::i18n::Lang::all() {
+            crate::i18n::apply_language(lang);
+            let info = super::about_info_for(crate::os_window::LaunchIdentity::Stable, None);
+            let (_, blurb, _) = super::about_text(crate::os_window::LaunchIdentity::Stable, None);
+            assert!(blurb.starts_with("Unofficial webxdc port, based on WordCraft by the ArtCraft team.\n"), "{lang:?}: {blurb}");
+            let urls: Vec<&str> = info.links.iter().map(|link| &*link.url).collect();
+            assert_eq!(urls, [super::UPSTREAM_URL, super::FORK_URL], "{lang:?}");
+        }
+    }
 }
 
 /// A Nightly window's About names its channel, keeps the full feed version and commit, invents
@@ -156,9 +180,9 @@ mod nightly_about_tests {
     #[test]
     fn only_the_nightly_about_offers_the_report_link_and_the_stable_name_is_unchanged() {
         let nightly = super::about_info_for(LaunchIdentity::NightlyV1, Some(COMMIT));
-        assert!(nightly.links.iter().any(|link| link.url == "https://github.com/storytold/wordcraft/issues"));
+        assert!(nightly.links.iter().any(|link| link.url == "https://github.com/experintellia/wordcraft/issues"));
         let stable = super::about_info_for(LaunchIdentity::Stable, Some(COMMIT));
-        assert!(!stable.links.iter().any(|link| link.url == "https://github.com/storytold/wordcraft/issues"));
+        assert!(!stable.links.iter().any(|link| link.url == "https://github.com/experintellia/wordcraft/issues"));
         let (name, _, _) = super::about_text(LaunchIdentity::Stable, Some(COMMIT));
         assert_eq!(name, "WordCraft");
     }

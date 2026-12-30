@@ -476,3 +476,20 @@ fn diagram_tab_display_keeps_the_legacy_identity() {
     assert_eq!(location("SmartArt Design › Diagram Styles"), "Diagram-FX › Styles-FX");
     apply_language(Lang::EN);
 }
+
+/// build.rs (`unbranded`) embeds the catalogs without their Discord and getartcraft.com rows, and keeps the
+/// translations of the rest: About's first line, cut from upstream's blurb, is still translated.
+#[test]
+fn the_embedded_catalogs_carry_no_artcraft_links() {
+    if CRAFT_I18N.is_empty() {
+        return;
+    }
+    for (code, shared, app) in CRAFT_I18N {
+        for row in shared.lines().chain(app.lines()) {
+            let low = row.to_lowercase();
+            assert!(!low.contains("discord") && !low.contains("getartcraft"), "{code}: {row}");
+        }
+    }
+    let blurb = "A free, open-source word processor written from scratch in Rust.";
+    assert_ne!(super::tr(lang("de"), blurb), blurb, "About's description lost its translation");
+}

@@ -51,14 +51,37 @@ fi
 # The wasm travels gzipped and stored: Delta Chat inflates zip entries slowly.
 gz=$(unzip -Z1 "$XDC" | grep -E '_bg\.wasm\.gz$' || true)
 [ -n "$gz" ] && ok "wasm shipped as $gz" || bad "no *_bg.wasm.gz in the package"
-unzip -Z1 "$XDC" | grep -qE '_bg\.wasm$' && bad "an uncompressed *_bg.wasm is shipped too" || true
+# Whole output, not grep -q: with pipefail, an unzip cut off by an early match counts as a failure.
+unzip -Z1 "$XDC" | grep -E '_bg\.wasm$' >/dev/null && bad "an uncompressed *_bg.wasm is shipped too" || true
 if [ -n "$gz" ]; then
-  unzip -v "$XDC" "$gz" | grep -q ' Stored ' && ok "$gz is stored, not deflated again" || bad "$gz is deflated inside the zip"
+  unzip -v "$XDC" "$gz" | grep ' Stored ' >/dev/null && ok "$gz is stored, not deflated again" || bad "$gz is deflated inside the zip"
   gzip -t "$TMP/$gz" && ok "$gz is valid gzip" || bad "$gz isn't valid gzip"
 fi
 
 # Licences go with every copy.
-ls "$TMP"/LICENSE* >/dev/null 2>&1 && ok "licence files included" || bad "no LICENSE files in the package"
+for f in LICENSE-MIT LICENSE-APACHE NOTICE ATTRIBUTION.md; do
+  [ -s "$TMP/$f" ] && ok "$f included" || bad "$f missing"
+done
+# A licence for every font family in the repository's assets, which are compiled into the wasm.
+for f in "$(dirname "${BASH_SOURCE[0]}")"/../../assets/fonts/OFL-*.txt; do
+  f=$(basename "$f")
+  [ -s "$TMP/$f" ] && ok "font licence $f included" || bad "font licence $f missing"
+done
+
+# This is a modified version: upstream's brand licence allows no ArtCraft logo in it, and its website and Discord
+# are not this fork's. Searched in every file, the wasm decompressed. The logo is found by its drawing (the mark's
+# outline, in every SVG of it), by its file names, and by the start of each PNG's image data.
+if [ -n "$gz" ]; then gzip -dc "$TMP/$gz" > "$TMP/unpacked.wasm" || bad "$gz doesn't unpack"; fi
+absent() { # what, grep arguments…
+  local what="$1" hits; shift
+  hits=$(cd "$TMP" && LC_ALL=C grep -rla "$@" . || true)
+  [ -z "$hits" ] && ok "no $what" || bad "$what in: $(echo "$hits" | tr '\n' ' ')"
+}
+absent "getartcraft.com" -iF 'getartcraft.com'
+absent "Discord link" -iE 'discord\.gg|discord(app)?\.com/invite'
+absent "ArtCraft logo (SVG)" -F 'M104.28,49.49L81.55,0h-31.23'
+absent "ArtCraft logo (file name)" -iE 'artcraft-(logo|mark)'
+absent "ArtCraft logo (PNG)" -P '\x49\x44\x41\x54\x78\x9c\xec\xdd(\x0d\x72\x13\x57\xda\x36|\xed\x75\x5b\xd7\xb5\x36|\x3d\x78\x5b\xd7\x95\x37|\x5d\x76\x54\xd7\xb9\x36)'
 
 echo "size: $(du -h "$XDC" | cut -f1)"
 [ "$fail" -eq 0 ] || { echo "error: $XDC failed the package check" >&2; exit 1; }

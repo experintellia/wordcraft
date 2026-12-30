@@ -139,3 +139,7 @@ wordcraft-web collab::tests::every_saved_field_travels
 # Found by the emulated .xdc test (Dec 2026): a field focused without a tap asks for no keyboard
 wordcraft-ui-egui touch_typing::a_text_field_focused_without_a_tap_leaves_the_keyboard_down
 wordcraft-ui-egui touch_typing::a_tap_that_reaches_a_text_field_brings_the_keyboard_up
+# No ArtCraft branding in a modified version (check-xdc.sh checks the package)
+wordcraft-ui-egui credits::unbranded_tests::about_credits_upstream_and_carries_no_artcraft_links_in_any_language
+wordcraft-ui-egui i18n::tests::the_embedded_catalogs_carry_no_artcraft_links
+wordcraft-formats tests::latex_round_trip

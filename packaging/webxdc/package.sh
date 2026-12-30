@@ -25,6 +25,10 @@ for wasm in "$SITE"/*_bg.wasm; do
   [ -f "$wasm" ] || continue
   name=$(basename "$wasm")
   echo "wasm: $(du -h "$wasm" | cut -f1) raw"
+  # craft-latex (a git dependency) carries a comment line linking the original app's website. Exports already
+  # replace it (crates/formats/src/latex.rs); this points the unused constant at the upstream repository, an
+  # address of the same length, so the package holds no getartcraft.com. check-xdc.sh verifies it.
+  perl -0777 -pi -e 's{% Written by WordCraft \(https://\Kgetartcraft\.com/apps/wordcraft(?=\))}{github.com/storytold/wordcraft}g' "$wasm"
   gzip -9 -n -f "$wasm"
   echo "wasm: $(du -h "$wasm.gz" | cut -f1) gzipped"
   NAME="$name" perl -pi -e '
@@ -41,7 +45,8 @@ name = "WordCraft"
 source_code_url = "https://github.com/experintellia/wordcraft"
 TOML
 copy_docs "$SITE"
-# The bundled fonts are compiled into the wasm: their licences travel with it.
+# copy_docs brings the licences, NOTICE and ATTRIBUTION.md. The bundled fonts are compiled into the wasm: their
+# licences travel with it.
 cp -f "$ROOT/NOTICE" "$ROOT"/assets/fonts/OFL-*.txt "$SITE/"
 OUT="$DIST/wordcraft-$VERSION.xdc"
 rm -f "$OUT"

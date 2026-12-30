@@ -100,6 +100,23 @@ commit. Every fix above kept its behaviour and its test; what changed:
   that shared editing doesn't send. It replaces the compile-time field list in `patch.rs`, which a
   private field upstream added to `Document` made unable to catch anything.
 
+## No ArtCraft branding (December 2026)
+
+Upstream's `docs/brand/LICENSE-brand.txt` asks a modified version to remove the ArtCraft marks and not to
+present itself as an ArtCraft product; saying in plain text that it is based on WordCraft by the ArtCraft
+team is fine. So this fork deletes `docs/brand/`, the Discord button, link, command (`ui.discord`),
+option and icons, and the links to getartcraft.com in About, the sample document, LaTeX exports and the
+MCP server's instructions.
+
+- About's text and links: `credits::unbranded_tests::about_credits_upstream_and_carries_no_artcraft_links_in_any_language`.
+- Translations come from craft-i18n unchanged; `crates/ui-egui/build.rs` (`unbranded`) embeds copies
+  without the branded rows: `i18n::tests::the_embedded_catalogs_carry_no_artcraft_links`.
+- LaTeX exports: `tests::latex_round_trip` in `wordcraft-formats`.
+- The built package: `packaging/webxdc/check-xdc.sh` fails on the logo, a Discord link or
+  getartcraft.com in any file, the wasm unpacked. `package.sh` rewrites the one address a dependency
+  (craft-latex) compiles in.
+- When merging upstream, keep `docs/brand/` deleted and run that check: new branded strings fail it.
+
 ## Rebase procedure
 
 1. Check this table: every fork fix has a test here (or a note why not), and the tests pass on

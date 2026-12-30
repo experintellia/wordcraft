@@ -21,5 +21,12 @@ pub fn parse(text: &str) -> craft_flow::Flow {
 }
 
 pub fn export(doc: &Document) -> Result<String, String> {
-    Ok(craft_latex::export(&to_shared(doc)?))
+    let tex = craft_latex::export(&to_shared(doc)?);
+    // craft-latex's first line links the original app's website; a file this fork writes names the fork.
+    Ok(match tex.split_once('\n') {
+        Some((first, rest)) if first.starts_with("% Written by ") => {
+            format!("% Written by WordCraft (https://github.com/experintellia/wordcraft).\n{rest}")
+        }
+        _ => tex,
+    })
 }
