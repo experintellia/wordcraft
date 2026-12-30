@@ -27,8 +27,7 @@ When `window.webxdc` exists, `apps/wordcraft-web/src/web/webxdc.rs` makes the ap
 - File › Replace with File… and Insert › Pictures pick files through `webxdc.importFiles`;
 - Save As and Export (Word document, PDF…) send a copy to the chat through `webxdc.sendToChat`;
 - File keeps Info, Save As, Export and Options; New, Open, Save, Print, Close, Recover, recent files,
-  AutoSave and the Start screen are left out (`NOT_IN_CHAT` in `crates/ui-egui/src/lib.rs`), and so
-  is the Discord link (the sandbox can't open it);
+  AutoSave and the Start screen are left out (`NOT_IN_CHAT` in `crates/ui-egui/src/lib.rs`);
 - fonts: only those bundled in the wasm (`assets/fonts`, never `CRAFT_FONTS_DIR`); adding fonts and
   loading system fonts are off, so every member lays the same text out the same way;
 - the author of comments and tracked changes is the member's chat name (`selfName`).

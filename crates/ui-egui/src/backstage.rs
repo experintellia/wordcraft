@@ -162,7 +162,6 @@ fn activated<K, E>(events: Vec<CollectionEvent<K, E>>) -> Vec<K> {
 #[derive(Default)]
 struct MenuChoice {
     about: Cell<bool>,
-    discord: Cell<bool>,
 }
 
 /// The File page, shown in the shell's page slot: the side menu and the active page. Without a
@@ -197,11 +196,9 @@ pub(crate) fn show(ui: &mut Ui, cx: &mut BodyCx<'_>, app: &mut WordApp) {
     let page_band = (band - craft::ui::contract::pad_of(&craft::ui::runtime::env::Env::of(ui).tokens, Pad::Page)).max(0.0);
     let choice = MenuChoice::default();
     let current = app.ui.backstage_page.clone();
-    // A messenger's sandbox can't open the community link.
-    let show_discord = app.ui.show_discord && !single;
     // The row starts at the reading start, so the side menu is at the right in a mirrored interface.
     let _ = Row::new().fill().show(ui, |ui, _| {
-        side_menu(ui, band, &current, has_document, show_discord, single, &choice);
+        side_menu(ui, band, &current, has_document, single, &choice);
         let print = current == "print";
         // Stacked rows' spacing between a page's controls, as production's (Browse… over Browse in WordCraft…).
         // The page stands on the window's background (production's `t.ribbon`, #f9f9f9 light), not the white panel,
@@ -220,9 +217,6 @@ pub(crate) fn show(ui: &mut Ui, cx: &mut BodyCx<'_>, app: &mut WordApp) {
     });
     if choice.about.get() {
         let _ = crate::dialogs::open(app, "about", &json!({}));
-    }
-    if choice.discord.get() {
-        let _ = app.run("ui.discord", json!({}));
     }
 }
 
@@ -295,9 +289,8 @@ fn back_button(ui: &mut Ui) {
 const PHONE_MENU_COLUMNS: std::num::NonZeroU8 = std::num::NonZeroU8::MIN.saturating_add(3);
 
 /// The side menu: Back, one button per page (the page buttons are one inspected region, from which
-/// the keytips take their rects), then About and the community link unless the user turned the
-/// community button off, as the title bar's pill does.
-fn side_menu(ui: &mut Ui, band: f32, current: &str, has_document: bool, show_discord: bool, single: bool, choice: &MenuChoice) {
+/// the keytips take their rects), then About.
+fn side_menu(ui: &mut Ui, band: f32, current: &str, has_document: bool, single: bool, choice: &MenuChoice) {
     // At least the side menu's width and as tall as the window, About at its foot (production's 200 pt full-height
     // rail); its rows are the side menu place's (production's 38 pt rows of 14 pt names).
     let menu = Stack::new().sizing(Sizing::FillHeight);
@@ -313,15 +306,15 @@ fn side_menu(ui: &mut Ui, band: f32, current: &str, has_document: bool, show_dis
             ui.add_space(band);
             back_button(ui);
         })
-        // The community link above About, both at the reading start, as production's bottom links: rows of the side
-        // menu place too, so they read in the rail's white ink over the brand colour, not a panel button's dark ink.
+        // About at the reading start, as production's bottom links: a row of the side menu place too, so it reads in the
+        // rail's white ink over the brand colour, not a panel button's dark ink.
         .footer(move |ui, _| {
             with_env(
                 ui,
                 |overrides| {
                     overrides.values.set(ControlPlace::SideMenu);
                 },
-                |ui| footer_links(ui, show_discord, choice),
+                |ui| footer_links(ui, choice),
             );
         })
         .show(ui, |ui, _| {
@@ -338,15 +331,8 @@ fn side_menu(ui: &mut Ui, band: f32, current: &str, has_document: bool, show_dis
         });
 }
 
-/// The side menu's foot: the community link (unless the user turned it off) above About.
-fn footer_links(ui: &mut Ui, show_discord: bool, choice: &MenuChoice) {
-    if show_discord {
-        // The face paints the translated name, which is also the accessible name, so it starts with what is seen.
-        let button = menu_button("Discord community", crate::icons::id("discordPill")).id_salt("backstage-discord");
-        if clicked(&button.show(ui)) {
-            choice.discord.set(true);
-        }
-    }
+/// The side menu's foot: About.
+fn footer_links(ui: &mut Ui, choice: &MenuChoice) {
     if clicked(&menu_button("About", IconId::new("railAbout")).id_salt("backstage-about").show(ui)) {
         choice.about.set(true);
     }

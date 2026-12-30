@@ -85,6 +85,8 @@ fn craft_i18n() -> (String, Vec<std::path::PathBuf>) {
     o.push_str("pub static CRAFT_I18N: &craft::i18n::Embedded = &[\n");
     let mut catalogs = Vec::new();
     for (code, shared, app) in entries {
+        let shared = shared.map(|p| unbranded(&code, &p));
+        let app = unbranded(&code, &app);
         catalogs.extend(shared.iter().cloned());
         catalogs.push(app.clone());
         // `{:?}` escapes the path (Windows backslashes) as a Rust string literal.
@@ -93,6 +95,35 @@ fn craft_i18n() -> (String, Vec<std::path::PathBuf>) {
     }
     o.push_str("];\n");
     (o, catalogs)
+}
+
+/// This fork's copy of a catalog in `OUT_DIR`, without the rows that name ArtCraft or its Discord: upstream's brand
+/// licence asks a modified version to drop them, and no code here looks them up. The copyright line stays, and so does
+/// the first line of About's blurb. Without a copy (an error, reported) the build stops.
+fn unbranded(code: &str, path: &std::path::Path) -> std::path::PathBuf {
+    let name = path.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or(APP_CATALOG);
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join(format!("{code}-{name}"));
+    let copied = std::fs::read_to_string(path).and_then(|text| {
+        let mut kept = String::with_capacity(text.len());
+        for row in text.lines() {
+            let low = row.to_lowercase();
+            if row.contains("\tA free, open-source word processor") {
+                // Key and translation both end with a line break and "Part of the Crafting Apps from the ArtCraft team."
+                let cut: Vec<&str> = row.split('\t').map(|field| field.split("\\n").next().unwrap_or(field)).collect();
+                kept.push_str(&cut.join("\t"));
+            } else if low.contains("copyright (c)") || !(low.contains("artcraft") || low.contains("discord")) {
+                kept.push_str(row);
+            } else {
+                continue;
+            }
+            kept.push('\n');
+        }
+        std::fs::write(&out, kept)
+    });
+    if let Err(e) = copied {
+        println!("cargo::error=copying {}: {e}", path.display());
+    }
+    out
 }
 
 /// A locale's code, its `common.tsv` if any, and its app catalog.

@@ -491,7 +491,10 @@ fn a_header_band_as_tall_as_the_page_leaves_the_text_room() {
 fn latex_round_trip() {
     check_round_trip("tex", true);
     let tex = String::from_utf8(export("tex", &sample()).unwrap().unwrap()).unwrap();
-    assert!(tex.starts_with("% Written by WordCraft") && tex.contains("\\documentclass{article}"), "{tex}");
+    assert!(
+        tex.starts_with("% Written by WordCraft (https://github.com/experintellia/wordcraft).\n") && tex.contains("\\documentclass{article}"),
+        "{tex}"
+    );
     assert!(tex.contains("\\section*{Main Heading}") && tex.contains("\\subsection*{Second Level}"), "{tex}");
     assert!(tex.contains("\\textbf{bold}") && tex.contains("\\textit{italic}"), "{tex}");
     assert!(tex.contains("\\href{https://example.com/x}{a link}"), "{tex}");

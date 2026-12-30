@@ -15,6 +15,8 @@ features. Everything the chat app did before still works the same way.
 - On a phone, File › Options shows all its settings in one scrolling column.
 - Paste Formatting from Copy Formatting is shared with everyone in the chat.
 - Read Mode keeps the page you swiped to.
+- The app says what it is: an unofficial webxdc port, based on WordCraft by the ArtCraft team. The
+  ArtCraft logo, website and Discord links are gone; About links the original project and this fork.
 
 ## v0.9.0-webxdc.1 — 2026-10-28
 
@@ -27,7 +29,7 @@ I-beam pointer shows on white paper on Windows").
 - In a chat the app holds one document:
   - **Bringing a file in:** File › Replace with File… and Insert › Pictures pick files through
     the messenger.
-  - **Sending a copy out:** Save As and Export (Word, PDF, …) send it to the chat. Export's Print
+  - **Sending a copy out:** Save As and Export (.docx, PDF, …) send it to the chat. Export's Print
     Markup box puts comments and tracked changes in it.
   - **Left out, because a chat can't do them:** New, Open, Save, Print, Close, Recover, recent
     files, AutoSave and the Start screen.

@@ -961,8 +961,6 @@ fn footer_actions_stay_at_the_bottom_of_a_side_menu_that_fits() {
     let options = h.get_by_label("Options").rect();
     assert!(about.min.y >= options.max.y, "About is below Options: {about:?} {options:?}");
     assert!(about.max.y <= 900.0, "About is inside the window: {about:?}");
-    let discord = h.get_by_label("Discord community").rect();
-    assert!(discord.max.y <= about.min.y + 1.0, "the community link is above About: {discord:?} {about:?}");
     assert!((about.min.x - options.min.x).abs() < 1.0 && about.width() > 80.0, "About spans the menu: {about:?}");
     assert!((about.min.x - options.min.x).abs() < 1.0, "in the same column: {about:?} {options:?}");
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -1465,24 +1463,19 @@ fn a_phone_keeps_dialogs_and_the_file_pages_on_screen() {
 }
 
 /// Fork 572baa58f: in a chat, Export carries the Print Markup box (there is no Print page), and
-/// neither File nor Options offers the community link the sandbox can't open. A desktop app's
-/// Export page keeps the box on the Print page only.
+/// a desktop app's Export page keeps the box on the Print page only. Nowhere, in a chat or not, is there a link to
+/// upstream's Discord: a modified version doesn't carry the original's community links.
 #[test]
 fn in_a_chat_export_has_print_markup_and_no_community_link() {
     let mut a = chat_app(&Arc::new(ScriptedFiles::new().in_browser()));
     a.run("ui.backstage", json!({"value": true, "page": "export"})).unwrap();
-    let mut h = harness(a, egui::vec2(1440.0, 900.0));
+    let h = harness(a, egui::vec2(1440.0, 900.0));
     assert!(h.query_all_by_label("Print Markup").next().is_some(), "a chat's Export lacks Print Markup");
     assert!(h.query_all_by_label("Discord community").next().is_none(), "File links to Discord in a chat");
-    h.state_mut().run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
-    h.run_steps(4);
-    assert!(h.query_all_by_label("Show the community button in the title bar").next().is_none(), "Options offers the Discord button in a chat");
 
-    let mut h = file_page(new_app(), "export");
+    let h = file_page(new_app(), "export");
     assert!(h.query_all_by_label("Print Markup").next().is_none(), "the desktop Export page has no Print Markup box");
-    h.state_mut().run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"})).unwrap();
-    h.run_steps(4);
-    assert!(h.query_all_by_label("Show the community button in the title bar").next().is_some());
+    assert!(h.query_all_by_label("Discord community").next().is_none(), "File links to Discord on a desktop");
 }
 
 /// Fork 572baa58f: on a phone, Options has no page list beside the settings (its pages are cards

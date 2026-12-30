@@ -157,8 +157,6 @@ pub const NOT_IN_CHAT: &[&str] = &[
     "ui.makeDefaultApp",
     "ui.recoveryDiscard",
     "ui.startScreen",
-    // The messenger's sandbox can't open links.
-    "ui.discord",
 ];
 pub use state::{AutoSaveBlock, keeps_everything};
 
